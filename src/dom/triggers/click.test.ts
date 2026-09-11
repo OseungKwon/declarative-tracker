@@ -62,6 +62,31 @@ describe('clickTrigger', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it('다른 트리거의 data-track 자식을 클릭해도 조상의 이벤트를 보낸다', () => {
+    setup(
+      `<div data-track="banner-click" data-track-id="1"><span data-track="hero-view">sale</span></div>`,
+    );
+
+    document.querySelector('span')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+    expect(send).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledWith(
+      { id: '1' },
+      expect.objectContaining({ key: 'banner-click' }),
+    );
+  });
+
+  it('click 요소가 겹쳐 있으면 가장 안쪽 하나만 보낸다', () => {
+    setup(
+      `<div data-track="banner-click" data-track-id="outer"><button data-track="banner-click" data-track-id="inner"></button></div>`,
+    );
+
+    document.querySelector('button')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+    expect(send).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledWith({ id: 'inner' }, expect.anything());
+  });
+
   it('버블 단계에서 stopPropagation해도 보낸다', () => {
     setup(`<button data-track="banner-click"><span>go</span></button>`);
     const span = document.querySelector('span');
