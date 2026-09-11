@@ -84,6 +84,21 @@ afterEach(() => {
 });
 
 describe('impressionTrigger', () => {
+  it('IntersectionObserver가 없으면 경고만 하고 observe를 멈추지 않는다', () => {
+    vi.stubGlobal('IntersectionObserver', undefined);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    document.body.innerHTML = `<div data-track="hero"></div><div data-track="card"></div>`;
+
+    expect(() => {
+      unmount = observe(createTracker({ events, debug: true }), {
+        triggers: [impressionTrigger()],
+      });
+    }).not.toThrow();
+
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.calls[0]?.[0]).toContain('IntersectionObserver');
+  });
+
   it('기본 threshold 0.5, rootMargin 0px로 관찰한다', () => {
     setup(`<div data-track="hero"></div>`);
 

@@ -118,6 +118,25 @@ describe('mount', () => {
     expect(warn.mock.calls[0]?.[0]).toContain('"impression"');
   });
 
+  it('트리거의 attach가 throw해도 나머지 요소는 계속 붙인다', () => {
+    document.body.innerHTML = `
+      <div data-track="hero-view"></div>
+      <button data-track="banner-click"></button>`;
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const impression = fakeTrigger('impression');
+    impression.attach.mockImplementation(() => {
+      throw new Error('attach boom');
+    });
+    const click = fakeTrigger('click');
+
+    expect(() => {
+      unmount = observe(createTracker({ events }), { triggers: [impression, click] });
+    }).not.toThrow();
+
+    expect(click.attach).toHaveBeenCalledOnce();
+    expect(error).toHaveBeenCalledOnce();
+  });
+
   it('트리거 이름이 겹치면 throw한다', () => {
     expect(() =>
       observe(createTracker({ events }), {

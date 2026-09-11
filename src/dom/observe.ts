@@ -59,7 +59,7 @@ export function observe(tracker: Tracker, options: ObserveOptions = {}): Unobser
     return true;
   }
 
-  /** 키만 읽어 트리거에 연결한다. params는 전송 시점에 읽는다. */
+  /** 키만 읽어 트리거에 연결한다. params는 전송 시점에 읽는다. 한 요소의 실패가 나머지를 막지 않는다. */
   function attach(el: Element): void {
     if (attached.has(el)) return;
     const key = el.getAttribute(prefix);
@@ -79,15 +79,24 @@ export function observe(tracker: Tracker, options: ObserveOptions = {}): Unobser
       }
       return;
     }
-    instance.attach(el, definition.options);
+    try {
+      instance.attach(el, definition.options);
+    } catch (error) {
+      logger.error(`trigger "${definition.trigger}" failed to attach "${key}"`, error);
+      return;
+    }
     attached.set(el, instance);
   }
 
   function detach(el: Element): void {
     const instance = attached.get(el);
     if (!instance) return;
-    instance.detach?.(el);
     attached.delete(el);
+    try {
+      instance.detach?.(el);
+    } catch (error) {
+      logger.error('trigger failed to detach an element', error);
+    }
   }
 
   /** node 자신과 하위의 data-track 요소를 순회한다. */

@@ -29,11 +29,23 @@ function clearTimer(state: Watched): void {
   state.timer = undefined;
 }
 
-/** 요소가 뷰포트에 threshold 이상, minVisibleMs 이상 보이면 이벤트를 보낸다. once가 false면 다시 보일 때마다 보낸다. */
+/** 요소가 뷰포트에 threshold 이상, minVisibleMs 이상 보이면 이벤트를 보낸다. once가 false면 다시 보일 때마다 보낸다. IntersectionObserver가 없는 환경에서는 아무것도 관찰하지 않는다. */
 export function impressionTrigger() {
   return defineTrigger({
     name: 'impression',
-    setup({ fire }) {
+    setup({ fire, logger }) {
+      if (typeof IntersectionObserver === 'undefined') {
+        let warned = false;
+        return {
+          attach: () => {
+            if (warned) return;
+            warned = true;
+            logger.warn('impression needs IntersectionObserver; nothing is observed');
+          },
+          destroy: () => undefined,
+        };
+      }
+
       const watched = new Map<Element, Watched>();
       const pool = createObserverPool((entries) => {
         for (const entry of entries) handle(entry);
