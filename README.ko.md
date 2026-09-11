@@ -458,8 +458,8 @@ observe(tracker, { triggers: [clickTrigger({ phase: 'bubble' }), impressionTrigg
 
 내장 트리거에 대한 참고 사항입니다.
 
-- **click / submit**은 루트에 위임 리스너 하나를 등록하며 기본값은 캡처 단계입니다. 따라서 앱 코드가 `stopPropagation()`을 호출해도 상호작용을 감지할 수 있습니다. `stopPropagation()`을 호출한 상호작용을 제외하려면 팩토리에 `phase: 'bubble'`을 전달합니다. `preventDefault()`는 어느 단계에도 영향을 주지 않습니다.
-- **impression**은 `threshold`와 `rootMargin` 조합마다 `IntersectionObserver` 하나를 공유합니다. 뷰포트보다 큰 요소는 도달 가능한 노출 비율을 기준으로 다시 관찰합니다. `minVisibleMs`를 지정하면 해당 시간 동안 연속으로 노출되어야 하며, 그 전에 뷰포트를 벗어나면 타이머를 취소합니다. 탭이 숨겨진 동안에는 노출 시간을 집계하지 않고, 탭이 다시 표시되면 관찰을 재시작합니다. 따라서 백그라운드 탭에서 열린 페이지는 노출을 보고하지 않습니다. `once: false`이면 요소가 뷰포트에 진입할 때마다 전송합니다.
+- **click / submit**은 루트에 위임 리스너 하나를 등록하며 기본값은 캡처 단계입니다. 가장 가까운 추적 요소가 다른 트리거의 것이면 조상으로 계속 올라가므로, impression으로 추적하는 자식이 카드의 클릭을 가로채지 않습니다. 같은 트리거의 요소가 중첩된 경우에는 가장 안쪽 요소만 전송합니다. 따라서 앱 코드가 `stopPropagation()`을 호출해도 상호작용을 감지할 수 있습니다. `stopPropagation()`을 호출한 상호작용을 제외하려면 팩토리에 `phase: 'bubble'`을 전달합니다. `preventDefault()`는 어느 단계에도 영향을 주지 않습니다.
+- **impression**은 `IntersectionObserver`가 필요합니다. 폴리필 없는 jsdom 테스트처럼 이를 지원하지 않는 환경에서는 아무것도 관찰하지 않고 debug 경고만 남기며, 다른 트리거는 그대로 동작합니다. `threshold`와 `rootMargin` 조합마다 `IntersectionObserver` 하나를 공유합니다. 뷰포트보다 큰 요소는 도달 가능한 노출 비율을 기준으로 다시 관찰합니다. `minVisibleMs`를 지정하면 해당 시간 동안 연속으로 노출되어야 하며, 그 전에 뷰포트를 벗어나면 타이머를 취소합니다. 탭이 숨겨진 동안에는 노출 시간을 집계하지 않고, 탭이 다시 표시되면 관찰을 재시작합니다. 따라서 백그라운드 탭에서 열린 페이지는 노출을 보고하지 않습니다. `once: false`이면 요소가 뷰포트에 진입할 때마다 전송합니다.
 - **scroll-depth**는 `window` 또는 `container` 셀렉터와 일치하는 요소의 스크롤을 관찰합니다. 셀렉터는 요소가 DOM에 연결될 때 `document.querySelector`로 찾습니다. 마일스톤은 `0..1` 사이의 비율로 지정하며, 범위를 벗어난 값은 잘라내고 중복을 제거한 뒤 정렬합니다. 요소별로 각 마일스톤에 처음 도달했을 때 params에 `scrollDepth`와 `scrollDepthPercent`를 추가해 전송하고, 마지막 마일스톤 이후에는 해당 요소의 관찰을 중단합니다. 스크롤 영역이 없는 짧은 문서는 깊이 1을 즉시 전송합니다. `milestones`가 비어 있거나 `container`와 일치하는 요소가 없으면 debug 모드에서 경고를 남기고 아무것도 연결하지 않습니다.
 
 ### 커스텀 트리거
@@ -545,7 +545,7 @@ export const ga4: Adapter<Ga4Payload> = {
 ```
 
 - 어댑터 이름은 고유해야 합니다. 등록되지 않은 어댑터를 가리키는 타깃은 건너뛰며, debug 모드에서는 경고를 남깁니다.
-- 어댑터에서 예외가 발생하거나 Promise가 reject되어도 다른 어댑터나 `fire()` 호출자에게 오류를 전달하지 않습니다. `onError`는 오류가 발생한 단계(`setup`, `resolve`, `send`, `flush`, `teardown`)와 이벤트 정보를 함께 받습니다.
+- 어댑터에서 예외가 발생하거나 Promise가 reject되어도 다른 어댑터나 `fire()` 호출자에게 오류를 전달하지 않습니다. `onError`는 오류가 발생한 단계(`setup`, `middleware`, `resolve`, `send`, `flush`, `teardown`)와 이벤트 정보를 함께 받습니다.
 - `tracker.setAdapterEnabled('ga4', false)`는 이벤트 맵을 변경하지 않고 특정 어댑터의 전송을 중단합니다. 사용자 동의 상태에 따라 벤더별 전송 여부를 바꿀 때 사용할 수 있습니다.
 - `await tracker.flush()`는 모든 어댑터의 `flush`를 호출합니다. `tracker.destroy()`는 `teardown`을 호출하고 이후의 `fire()`를 무시합니다.
 
@@ -580,7 +580,7 @@ tracker.fire('newsletter-submit', { plan: 'pro' }); // params는 맵에 대해 �
 
 ### 미들웨어
 
-미들웨어는 `fire()`가 생성한 이벤트를 타깃별 페이로드로 변환하기 전에 실행됩니다. 같은 이벤트나 수정한 이벤트를 `next`에 전달하면 다음 단계로 진행하고, `next`를 호출하지 않으면 해당 이벤트를 전송하지 않습니다.
+미들웨어는 `fire()`가 생성한 이벤트를 타깃별 페이로드로 변환하기 전에 실행됩니다. 같은 이벤트나 수정한 이벤트를 `next`에 전달하면 다음 단계로 진행하고, `next`를 호출하지 않으면 해당 이벤트를 전송하지 않습니다. 미들웨어에서 예외가 발생해도 `fire()` 호출자에게는 전달하지 않습니다. 해당 이벤트는 전송하지 않고 `middleware` 단계로 `onError`에 넘깁니다.
 
 ```ts
 import type { Middleware } from 'declarative-tracker';

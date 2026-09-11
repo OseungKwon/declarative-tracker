@@ -458,8 +458,8 @@ observe(tracker, { triggers: [clickTrigger({ phase: 'bubble' }), impressionTrigg
 
 Notes on the built-ins:
 
-- **click / submit** use one delegated listener on the root, in the capture phase by default so `stopPropagation()` in app code does not hide interactions. Pass `phase: 'bubble'` to the factory if you want interactions that called `stopPropagation()` excluded. `preventDefault()` does not affect either phase.
-- **impression** shares one `IntersectionObserver` per distinct `threshold`/`rootMargin`. Elements taller than the viewport are re-observed at a ratio they can actually reach. `minVisibleMs` requires continuous visibility; leaving early cancels. While the tab is hidden nothing counts, and when it becomes visible observation restarts, so a page opened in a background tab does not report impressions. `once: false` re-sends every time the element re-enters.
+- **click / submit** use one delegated listener on the root, in the capture phase by default so `stopPropagation()` in app code does not hide interactions. When the closest tracked element belongs to another trigger, the search continues up the ancestors, so an impression-tracked child does not swallow a click on the card around it; when tracked elements of the same trigger nest, only the innermost one sends. Pass `phase: 'bubble'` to the factory if you want interactions that called `stopPropagation()` excluded. `preventDefault()` does not affect either phase.
+- **impression** needs `IntersectionObserver`; where there is none (a jsdom test without a polyfill, for instance) nothing is observed and a debug warning is logged, while the other triggers keep working. It shares one `IntersectionObserver` per distinct `threshold`/`rootMargin`. Elements taller than the viewport are re-observed at a ratio they can actually reach. `minVisibleMs` requires continuous visibility; leaving early cancels. While the tab is hidden nothing counts, and when it becomes visible observation restarts, so a page opened in a background tab does not report impressions. `once: false` re-sends every time the element re-enters.
 - **scroll-depth** attaches to `window`, or to the element matched by `container` (a selector resolved with `document.querySelector` when the element is attached). Milestones are fractions `0..1`, clamped, deduplicated, and sorted; each sends once per element and adds `scrollDepth` and `scrollDepthPercent` to params, and the element stops listening after its last milestone. A document too short to scroll reports depth 1 immediately. An empty `milestones` list or a `container` that matches nothing logs a warning in debug mode and attaches nothing.
 
 ### Custom triggers
@@ -545,7 +545,7 @@ export const ga4: Adapter<Ga4Payload> = {
 ```
 
 - Adapter names must be unique. A target that names an adapter that is not registered is skipped (with a warning in debug mode).
-- Errors thrown or rejected by one adapter never reach the others or the caller. They go to `onError` with the phase (`setup`, `resolve`, `send`, `flush`, `teardown`) and the event.
+- Errors thrown or rejected by one adapter never reach the others or the caller. They go to `onError` with the phase (`setup`, `middleware`, `resolve`, `send`, `flush`, `teardown`) and the event.
 - `tracker.setAdapterEnabled('ga4', false)` pauses one adapter without touching the event map. Use it for consent gating.
 - `await tracker.flush()` calls every adapter's `flush`. `tracker.destroy()` calls `teardown` and ignores later `fire()`s.
 
@@ -580,7 +580,7 @@ The tracker never writes to the console on its own. Everything goes through a `L
 
 ### Middleware
 
-Middleware sits between `fire()` and the targets. Call `next` to continue, with the same or a modified event; skip it to drop the event.
+Middleware sits between `fire()` and the targets. Call `next` to continue, with the same or a modified event; skip it to drop the event. A middleware that throws never reaches the caller: the event is dropped and the error goes to `onError` with the `middleware` phase.
 
 ```ts
 import type { Middleware } from 'declarative-tracker';
