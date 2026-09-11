@@ -1,6 +1,6 @@
 import type { Adapter } from './adapter';
 import { createAdapterRegistry } from './adapter-registry';
-import type { ErrorHandler } from './errors';
+import { type ErrorHandler, guard } from './errors';
 import { createLogger, type Logger, type LoggerOption } from './logger';
 import type {
   EventKeys,
@@ -126,7 +126,7 @@ export function createTracker<M extends EventMap>(options: TrackerOptions<M>): T
     if (result.issues) log.warn(`invalid params for "${key}"`, result.issues);
   }
 
-  /** 이벤트를 만들어 파이프라인에 태운다. */
+  /** 이벤트를 만들어 파이프라인에 태운다. 미들웨어가 던지면 이벤트를 버리고 onError로 보낸다. */
   function fire(key: string, params?: Params, meta?: FireMeta): void {
     if (destroyed) {
       log.warn(`fire("${key}") ignored: tracker is destroyed`);
@@ -147,7 +147,13 @@ export function createTracker<M extends EventMap>(options: TrackerOptions<M>): T
     };
     if (meta?.element) event.element = meta.element;
 
-    pipeline(event);
+    guard(
+      () => {
+        pipeline(event);
+      },
+      { phase: 'middleware', event },
+      onError,
+    );
   }
 
   return {

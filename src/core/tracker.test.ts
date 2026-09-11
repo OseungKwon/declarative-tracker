@@ -251,6 +251,32 @@ describe('createTracker', () => {
 
       expect(ga4.send).not.toHaveBeenCalled();
     });
+
+    it('throw하면 fire는 던지지 않고 onError로 넘긴다', () => {
+      const onError = vi.fn();
+      const boom = new Error('middleware boom');
+      const ga4 = mockAdapter('ga4');
+      const tracker = createTracker({
+        events,
+        adapters: [ga4],
+        onError,
+        middleware: [
+          () => {
+            throw boom;
+          },
+        ],
+      });
+
+      expect(() => {
+        tracker.fire('banner-click', { bannerId: 'b1' });
+      }).not.toThrow();
+
+      expect(ga4.send).not.toHaveBeenCalled();
+      expect(onError).toHaveBeenCalledWith(boom, {
+        phase: 'middleware',
+        event: expect.objectContaining({ key: 'banner-click' }) as TrackingEvent,
+      });
+    });
   });
 
   describe('어댑터 on/off', () => {
