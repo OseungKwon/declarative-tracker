@@ -23,15 +23,30 @@ export function useTrackProps<M extends EventMap, K extends EventKeys<M>>(
 
   const latest = useRef(params);
   latest.current = params;
-  const outerRef = useRef(outer);
-  outerRef.current = outer;
+  const detach = useRef<(() => void) | undefined>(undefined);
 
-  const ref = useCallback<RefCallback<Element>>((el) => {
-    if (el) bindParams(el, () => latest.current ?? {});
-    const target = outerRef.current;
-    if (typeof target === 'function') target(el);
-    else if (target) target.current = el;
-  }, []);
+  const ref = useCallback<RefCallback<Element>>(
+    (el) => {
+      if (!el) {
+        const cleanup = detach.current;
+        detach.current = undefined;
+        cleanup?.();
+        return;
+      }
+
+      bindParams(el, () => latest.current ?? {});
+      const cleanupOuter = typeof outer === 'function' ? outer(el) : undefined;
+      if (outer && typeof outer !== 'function') outer.current = el;
+
+      detach.current = () => {
+        bindParams(el, null);
+        if (typeof cleanupOuter === 'function') cleanupOuter();
+        else if (typeof outer === 'function') outer(null);
+        else if (outer) outer.current = null;
+      };
+    },
+    [outer],
+  );
 
   return { [prefix]: key, ref };
 }

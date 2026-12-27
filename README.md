@@ -299,7 +299,7 @@ ESM and CJS builds ship with type declarations. React is an optional peer depend
    adapters: ga4.send(payload, event), amplitude.send(payload, event)
 ```
 
-`observe()` runs once. It scans the root, watches the DOM with a `MutationObserver`, and attaches or detaches triggers as elements come and go. Params are read at send time, so attributes can change after the element appears.
+`observe()` runs once. It scans the root, watches the DOM with a `MutationObserver`, and attaches or detaches triggers as elements come and go. Params are read at send time, so attributes can change after the element appears. With the default root, calls made before `document.body` exists wait for `DOMContentLoaded`. Call the returned cleanup function to cancel a pending start or stop an active observation.
 
 ## Defining events
 
@@ -459,7 +459,7 @@ observe(tracker, { triggers: [clickTrigger({ phase: 'bubble' }), impressionTrigg
 Notes on the built-ins:
 
 - **click / submit** use one delegated listener on the root, in the capture phase by default so `stopPropagation()` in app code does not hide interactions. When the closest tracked element belongs to another trigger, the search continues up the ancestors, so an impression-tracked child does not swallow a click on the card around it; when tracked elements of the same trigger nest, only the innermost one sends. Pass `phase: 'bubble'` to the factory if you want interactions that called `stopPropagation()` excluded. `preventDefault()` does not affect either phase.
-- **impression** needs `IntersectionObserver`; where there is none (a jsdom test without a polyfill, for instance) nothing is observed and a debug warning is logged, while the other triggers keep working. It shares one `IntersectionObserver` per distinct `threshold`/`rootMargin`. Elements taller than the viewport are re-observed at a ratio they can actually reach. `minVisibleMs` requires continuous visibility; leaving early cancels. While the tab is hidden nothing counts, and when it becomes visible observation restarts, so a page opened in a background tab does not report impressions. `once: false` re-sends every time the element re-enters.
+- **impression** needs `IntersectionObserver`; where there is none (a jsdom test without a polyfill, for instance) nothing is observed and a debug warning is logged, while the other triggers keep working. It shares one `IntersectionObserver` per distinct `threshold`/`rootMargin`. Elements taller than the viewport are re-observed at a ratio they can actually reach. `minVisibleMs` requires the visible ratio to stay at or above the threshold for the full duration. Dropping below it restarts the timer on the next qualifying observation. While the tab is hidden nothing counts, and when it becomes visible observation restarts, so a page opened in a background tab does not report impressions. `once: false` sends once per period of qualifying visibility.
 - **scroll-depth** attaches to `window`, or to the element matched by `container` (a selector resolved with `document.querySelector` when the element is attached). Milestones are fractions `0..1`, clamped, deduplicated, and sorted; each sends once per element and adds `scrollDepth` and `scrollDepthPercent` to params, and the element stops listening after its last milestone. A document too short to scroll reports depth 1 immediately. An empty `milestones` list or a `container` that matches nothing logs a warning in debug mode and attaches nothing.
 
 ### Custom triggers
@@ -650,7 +650,7 @@ function ProductButton({ product }) {
 }
 ```
 
-It reads the latest params at send time. If the element already has a ref, pass it through and both are filled: `useTrackProps(key, params, { ref: myRef })`.
+It reads the latest params at send time. Pass an existing ref with `useTrackProps(key, params, { ref: myRef })`. Changing `myRef` detaches the previous ref and attaches the new one. React 19 callback refs can return a cleanup function.
 
 ### Firing from code
 

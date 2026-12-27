@@ -11,6 +11,7 @@ interface Watched {
   minVisibleMs: number;
   once: boolean;
   adjusted: boolean;
+  sent: boolean;
   timer: ReturnType<typeof setTimeout> | undefined;
 }
 
@@ -19,7 +20,7 @@ function neededRatio(entry: IntersectionObserverEntry, threshold: number): numbe
   const rootHeight = entry.rootBounds?.height;
   const height = entry.boundingClientRect.height;
   if (!rootHeight || height <= rootHeight) return threshold;
-  return Math.max(0.01, Math.round(((rootHeight * threshold) / height) * 100) / 100);
+  return (rootHeight * threshold) / height;
 }
 
 /** 요소에 걸린 minVisibleMs 타이머를 취소한다. */
@@ -47,12 +48,13 @@ export function impressionTrigger() {
       }
 
       const watched = new Map<Element, Watched>();
-      const pool = createObserverPool((entries) => {
-        for (const entry of entries) handle(entry);
+      const pool = createObserverPool((entries, observer) => {
+        for (const entry of entries) handle(entry, observer);
       });
 
       const finish = (el: Element, state: Watched) => {
         clearTimer(state);
+        state.sent = true;
         if (state.once) {
           state.observer.unobserve(el);
           watched.delete(el);
@@ -65,6 +67,7 @@ export function impressionTrigger() {
         const needed = neededRatio(entry, state.threshold);
         if (needed >= state.threshold) return false;
         state.observer.unobserve(entry.target);
+        state.threshold = needed;
         state.observer = pool.get(needed, state.rootMargin);
         state.observer.observe(entry.target);
         return true;
@@ -73,7 +76,10 @@ export function impressionTrigger() {
       /** 탭이 가려지면 대기 중인 타이머를 모두 취소하고, 다시 보이면 IO가 현재 상태를 새로 알리도록 다시 건다. */
       const onVisibilityChange = () => {
         if (document.visibilityState === 'hidden') {
-          for (const state of watched.values()) clearTimer(state);
+          for (const state of watched.values()) {
+            clearTimer(state);
+            state.sent = false;
+          }
           return;
         }
         for (const [el, state] of watched) {
@@ -83,18 +89,20 @@ export function impressionTrigger() {
       };
       document.addEventListener('visibilitychange', onVisibilityChange);
 
-      const handle = (entry: IntersectionObserverEntry) => {
+      const handle = (entry: IntersectionObserverEntry, observer: IntersectionObserver) => {
         const el = entry.target;
         const state = watched.get(el);
-        if (!state || document.visibilityState === 'hidden') return;
+        if (state?.observer !== observer || document.visibilityState === 'hidden') return;
         if (!state.adjusted) {
           state.adjusted = true;
           if (reobserveIfTall(entry, state)) return;
         }
-        if (!entry.isIntersecting) {
+        if (!entry.isIntersecting || entry.intersectionRatio < state.threshold) {
           clearTimer(state);
+          state.sent = false;
           return;
         }
+        if (state.sent) return;
         if (state.minVisibleMs <= 0) {
           finish(el, state);
         } else {
@@ -116,6 +124,7 @@ export function impressionTrigger() {
             minVisibleMs: options?.minVisibleMs ?? 0,
             once: options?.once ?? true,
             adjusted: false,
+            sent: false,
             timer: undefined,
           });
           observer.observe(el);

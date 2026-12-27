@@ -299,7 +299,7 @@ ESM과 CJS 빌드가 타입 선언과 함께 제공됩니다. React는 선택적
    adapters: ga4.send(payload, event), amplitude.send(payload, event)
 ```
 
-`observe()`는 앱을 시작할 때 한 번 실행합니다. 처음에는 루트를 스캔하고, 이후에는 `MutationObserver`로 DOM을 감시합니다. 추적 요소가 추가되거나 제거되면 트리거도 함께 연결하거나 해제합니다. params는 이벤트 전송 시점에 읽으므로 요소가 추가된 뒤 속성이 바뀌어도 변경된 값을 사용합니다.
+`observe()`는 앱을 시작할 때 한 번 실행합니다. 처음에는 루트를 스캔하고, 이후에는 `MutationObserver`로 DOM을 감시합니다. 추적 요소가 추가되거나 제거되면 트리거도 함께 연결하거나 해제합니다. params는 이벤트 전송 시점에 읽으므로 요소가 추가된 뒤 속성이 바뀌어도 변경된 값을 사용합니다. 기본 루트를 사용하고 `document.body`가 아직 없다면 `DOMContentLoaded` 이후 감시를 시작합니다. 반환된 정리 함수로 시작을 취소하거나 진행 중인 감시를 중단할 수 있습니다.
 
 ## 이벤트 정의하기
 
@@ -459,7 +459,7 @@ observe(tracker, { triggers: [clickTrigger({ phase: 'bubble' }), impressionTrigg
 내장 트리거에 대한 참고 사항입니다.
 
 - **click / submit**은 루트에 위임 리스너 하나를 등록하며 기본값은 캡처 단계입니다. 가장 가까운 추적 요소가 다른 트리거의 것이면 조상으로 계속 올라가므로, impression으로 추적하는 자식이 카드의 클릭을 가로채지 않습니다. 같은 트리거의 요소가 중첩된 경우에는 가장 안쪽 요소만 전송합니다. 따라서 앱 코드가 `stopPropagation()`을 호출해도 상호작용을 감지할 수 있습니다. `stopPropagation()`을 호출한 상호작용을 제외하려면 팩토리에 `phase: 'bubble'`을 전달합니다. `preventDefault()`는 어느 단계에도 영향을 주지 않습니다.
-- **impression**은 `IntersectionObserver`가 필요합니다. 폴리필 없는 jsdom 테스트처럼 이를 지원하지 않는 환경에서는 아무것도 관찰하지 않고 debug 경고만 남기며, 다른 트리거는 그대로 동작합니다. `threshold`와 `rootMargin` 조합마다 `IntersectionObserver` 하나를 공유합니다. 뷰포트보다 큰 요소는 도달 가능한 노출 비율을 기준으로 다시 관찰합니다. `minVisibleMs`를 지정하면 해당 시간 동안 연속으로 노출되어야 하며, 그 전에 뷰포트를 벗어나면 타이머를 취소합니다. 탭이 숨겨진 동안에는 노출 시간을 집계하지 않고, 탭이 다시 표시되면 관찰을 재시작합니다. 따라서 백그라운드 탭에서 열린 페이지는 노출을 보고하지 않습니다. `once: false`이면 요소가 뷰포트에 진입할 때마다 전송합니다.
+- **impression**은 `IntersectionObserver`가 필요합니다. 폴리필 없는 jsdom 테스트처럼 이를 지원하지 않는 환경에서는 아무것도 관찰하지 않고 debug 경고만 남기며, 다른 트리거는 그대로 동작합니다. `threshold`와 `rootMargin` 조합마다 `IntersectionObserver` 하나를 공유합니다. 뷰포트보다 큰 요소는 도달 가능한 노출 비율을 기준으로 다시 관찰합니다. `minVisibleMs`를 지정하면 해당 시간 동안 노출 비율이 기준 이상으로 유지되어야 합니다. 비율이 기준 아래로 떨어지면 다음에 기준에 도달했을 때 시간을 처음부터 잽니다. 탭이 숨겨진 동안에는 노출 시간을 집계하지 않고, 탭이 다시 표시되면 관찰을 재시작합니다. 따라서 백그라운드 탭에서 열린 페이지는 노출을 보고하지 않습니다. `once: false`이면 노출 조건을 충족하는 구간마다 한 번 전송합니다.
 - **scroll-depth**는 `window` 또는 `container` 셀렉터와 일치하는 요소의 스크롤을 관찰합니다. 셀렉터는 요소가 DOM에 연결될 때 `document.querySelector`로 찾습니다. 마일스톤은 `0..1` 사이의 비율로 지정하며, 범위를 벗어난 값은 잘라내고 중복을 제거한 뒤 정렬합니다. 요소별로 각 마일스톤에 처음 도달했을 때 params에 `scrollDepth`와 `scrollDepthPercent`를 추가해 전송하고, 마지막 마일스톤 이후에는 해당 요소의 관찰을 중단합니다. 스크롤 영역이 없는 짧은 문서는 깊이 1을 즉시 전송합니다. `milestones`가 비어 있거나 `container`와 일치하는 요소가 없으면 debug 모드에서 경고를 남기고 아무것도 연결하지 않습니다.
 
 ### 커스텀 트리거
@@ -650,7 +650,7 @@ function ProductButton({ product }) {
 }
 ```
 
-전송 시점에 최신 params를 읽습니다. 요소에 이미 ref가 있다면 함께 넘기면 둘 다 채워집니다. `useTrackProps(key, params, { ref: myRef })`처럼 씁니다.
+전송 시점에 최신 params를 읽습니다. 기존 ref는 `useTrackProps(key, params, { ref: myRef })`로 함께 넘길 수 있습니다. `myRef`가 바뀌면 이전 ref를 해제하고 새 ref를 연결합니다. React 19 콜백 ref가 반환한 정리 함수도 호출합니다.
 
 ### 코드에서 발생시키기
 

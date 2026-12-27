@@ -6,6 +6,7 @@ import { defineEvents } from '../core/define';
 import { createTracker } from '../core/tracker';
 import type { TrackingEvent } from '../core/types';
 import { trackAttrs } from '../dom/attrs';
+import { resolveElement } from '../dom/resolve';
 import { createTrackingHooks, useFire, useTracker } from './hooks';
 import { TrackingProvider } from './provider';
 import { useTrackProps } from './track-props';
@@ -221,5 +222,37 @@ describe('useTrackProps', () => {
     unmount();
     expect(objectRef.current).toBeNull();
     expect(callbackRef).toHaveBeenLastCalledWith(null);
+  });
+
+  it('ref가 바뀌면 이전 객체 ref를 비우고 새 ref를 채운다', () => {
+    const first = createRef<Element>();
+    const second = createRef<Element>();
+    function Button({ target }: { target: Ref<Element> }) {
+      return <button {...useTrackProps('k', undefined, { ref: target })}>go</button>;
+    }
+    const { getByText, rerender } = render(<Button target={first} />);
+    const button = getByText('go');
+
+    expect(first.current).toBe(button);
+    rerender(<Button target={second} />);
+    expect(first.current).toBeNull();
+    expect(second.current).toBe(button);
+  });
+
+  it('React 19 콜백 ref의 cleanup을 호출하고 요소에 붙인 params를 지운다', () => {
+    const cleanupRef = vi.fn();
+    const callbackRef = vi.fn(() => cleanupRef);
+    function Button() {
+      return <button {...useTrackProps('k', { id: 'b1' }, { ref: callbackRef })}>go</button>;
+    }
+    const { getByText, unmount } = render(<Button />);
+    const button = getByText('go');
+
+    expect(resolveElement(button)?.params).toEqual({ id: 'b1' });
+    unmount();
+
+    expect(callbackRef).toHaveBeenCalledExactlyOnceWith(button);
+    expect(cleanupRef).toHaveBeenCalledOnce();
+    expect(resolveElement(button)?.params).toEqual({});
   });
 });
