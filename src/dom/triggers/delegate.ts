@@ -16,10 +16,14 @@ export function delegatedTrigger<T extends TriggerName>(
     name,
     setup({ root, prefix, fire }) {
       const selector = `[${prefix}]`;
+      /** 가장 가까운 요소의 키가 다른 트리거의 것이면 조상으로 계속 올라간다. */
       const listener = (event: Event) => {
         if (!(event.target instanceof Element)) return;
-        const el = event.target.closest(selector);
-        if (el && root.contains(el)) fire(el);
+        let el = event.target.closest(selector);
+        while (el && root.contains(el)) {
+          if (fire(el)) return;
+          el = el.parentElement?.closest(selector) ?? null;
+        }
       };
       root.addEventListener(eventType, listener, capture);
       return {

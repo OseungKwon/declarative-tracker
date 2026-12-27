@@ -246,12 +246,9 @@ const tracker = createTracker({
 ### React 컴포넌트
 
 ```tsx
-const { useTrackProps } = createTrackingHooks<typeof events>();
-
 function ProductCard({ product }) {
-  const track = useTrackProps('product-click', { productId: product.id });
   return (
-    <a {...track} href={product.url}>
+    <a {...tracker.attrs('product-click', { productId: product.id })} href={product.url}>
       {product.name}
     </a>
   );
@@ -299,7 +296,7 @@ ESM과 CJS 빌드가 타입 선언과 함께 제공됩니다. React는 선택적
    adapters: ga4.send(payload, event), amplitude.send(payload, event)
 ```
 
-`observe()`는 앱을 시작할 때 한 번 실행합니다. 처음에는 루트를 스캔하고, 이후에는 `MutationObserver`로 DOM을 감시합니다. 추적 요소가 추가되거나 제거되면 트리거도 함께 연결하거나 해제합니다. params는 이벤트 전송 시점에 읽으므로 요소가 추가된 뒤 속성이 바뀌어도 변경된 값을 사용합니다.
+`observe()`는 앱을 시작할 때 한 번 실행합니다. 처음에는 루트를 스캔하고, 이후에는 `MutationObserver`로 DOM을 감시합니다. 추적 요소가 추가되거나 제거되면 트리거도 함께 연결하거나 해제합니다. params는 이벤트 전송 시점에 읽으므로 요소가 추가된 뒤 속성이 바뀌어도 변경된 값을 사용합니다. 기본 루트를 사용하고 `document.body`가 아직 없다면 `DOMContentLoaded` 이후 감시를 시작합니다. 반환된 정리 함수로 시작을 취소하거나 진행 중인 감시를 중단할 수 있습니다.
 
 ## 이벤트 정의하기
 
@@ -365,7 +362,7 @@ export const events = defineEvents({
 });
 ```
 
-여기서 `params`는 타입 선언에만 사용하며 런타임에서는 읽지 않습니다. 두 방식으로 만든 맵은 `fire`, `trackAttrs`, React 훅에서 동일하게 동작합니다.
+여기서 `params`는 타입 선언에만 사용하며 런타임에서는 읽지 않습니다. 두 방식으로 만든 맵은 `fire`, `tracker.attrs`, React 훅에서 동일하게 동작합니다.
 
 ### 런타임에 params 검증하기
 
@@ -374,20 +371,41 @@ export const events = defineEvents({
 ```ts
 import { z } from 'zod';
 
+const productClickParams = z.object({ productId: z.string(), position: z.number() });
+
 const events = defineEvents({
   'product-click': defineEvent({
     trigger: 'click',
-    schema: z.object({ productId: z.string(), price: z.coerce.number() }),
+    schema: productClickParams,
     targets: { ga4: (e) => ({ name: 'select_item', params: { item_id: e.params.productId } }) },
   }),
 });
 ```
 
-- `debug: true`이면 `fire()`를 호출할 때마다 병합된 params를 스키마로 검증하고, 문제가 있으면 해당 이슈 목록과 함께 경고를 남깁니다. 이벤트는 그대로 전송되며, 검증이 전송을 막거나 값을 변형하지는 않습니다.
-- `debug`가 꺼져 있으면 스키마는 호출되지 않으므로 프로덕션에서는 비용이 없습니다.
+- `debug: true`이면 이벤트가 발생할 때마다 병합된 params를 스키마로 검사합니다. 문제가 있으면 이벤트 키, 문제가 있는 필드 경로, 스키마 메시지를 경고로 남깁니다. 이벤트에는 원래 params를 사용합니다.
+- HTML의 개별 속성 값은 문자열입니다. 숫자인 position을 전달하려면 `data-track-params='{"productId":"p1","position":1}'`처럼 JSON 속성을 사용합니다.
+- `onValidationIssue(issue)`로 콘솔과 별개로 각 이슈를 받을 수 있습니다. 이슈에는 `eventKey`, `path`, `message`와 DOM 이벤트의 경우 `element`가 들어 있습니다. 객체 전체에 대한 이슈라면 경로는 빈 배열입니다.
+- 검증은 `debug`를 켜거나 `onValidationIssue`를 지정했을 때 실행됩니다. 콘솔 로깅을 꺼도 콜백은 호출됩니다.
 - 검증은 동기적으로 실행됩니다. `validate`가 Promise를 반환하는 스키마는 건너뛰고 이벤트마다 한 번만 경고를 남기므로, 동기 스키마를 사용합니다.
 - `defineEvent`는 params 타입을 스키마의 출력에서 가져오므로, `schema`가 `params: {} as ...`를 대신합니다. `defineEvents<Events>`를 쓸 때는 스키마의 출력이 인터페이스와 일치해야 합니다.
 - 이 라이브러리는 어떤 스키마 라이브러리에도 의존하지 않습니다. 스펙이 정의한 `~standard` 속성만 읽습니다.
+
+테스트에서 콜백으로 이슈를 모아 사용자 흐름이 끝난 뒤 검사할 수 있습니다. 앱에서는 같은 콜백으로 개발용 상태를 화면에 표시할 수 있습니다.
+
+```ts
+import type { ValidationIssue } from 'declarative-tracker';
+
+const issues: ValidationIssue[] = [];
+const tracker = createTracker({
+  events,
+  onValidationIssue: (issue) => issues.push(issue),
+});
+
+// DOM 감시를 시작하고 테스트할 사용자 흐름을 실행한 뒤 검사합니다.
+expect(issues).toEqual([]);
+```
+
+검증 콜백에서 발생한 예외는 `validation` 단계로 `onError`에 전달됩니다.
 
 ### 이벤트 객체
 
@@ -458,8 +476,8 @@ observe(tracker, { triggers: [clickTrigger({ phase: 'bubble' }), impressionTrigg
 
 내장 트리거에 대한 참고 사항입니다.
 
-- **click / submit**은 루트에 위임 리스너 하나를 등록하며 기본값은 캡처 단계입니다. 따라서 앱 코드가 `stopPropagation()`을 호출해도 상호작용을 감지할 수 있습니다. `stopPropagation()`을 호출한 상호작용을 제외하려면 팩토리에 `phase: 'bubble'`을 전달합니다. `preventDefault()`는 어느 단계에도 영향을 주지 않습니다.
-- **impression**은 `threshold`와 `rootMargin` 조합마다 `IntersectionObserver` 하나를 공유합니다. 뷰포트보다 큰 요소는 도달 가능한 노출 비율을 기준으로 다시 관찰합니다. `minVisibleMs`를 지정하면 해당 시간 동안 연속으로 노출되어야 하며, 그 전에 뷰포트를 벗어나면 타이머를 취소합니다. 탭이 숨겨진 동안에는 노출 시간을 집계하지 않고, 탭이 다시 표시되면 관찰을 재시작합니다. 따라서 백그라운드 탭에서 열린 페이지는 노출을 보고하지 않습니다. `once: false`이면 요소가 뷰포트에 진입할 때마다 전송합니다.
+- **click / submit**은 루트에 위임 리스너 하나를 등록하며 기본값은 캡처 단계입니다. 가장 가까운 추적 요소가 다른 트리거의 것이면 조상으로 계속 올라가므로, impression으로 추적하는 자식이 카드의 클릭을 가로채지 않습니다. 같은 트리거의 요소가 중첩된 경우에는 가장 안쪽 요소만 전송합니다. 따라서 앱 코드가 `stopPropagation()`을 호출해도 상호작용을 감지할 수 있습니다. `stopPropagation()`을 호출한 상호작용을 제외하려면 팩토리에 `phase: 'bubble'`을 전달합니다. `preventDefault()`는 어느 단계에도 영향을 주지 않습니다.
+- **impression**은 `IntersectionObserver`가 필요합니다. 폴리필 없는 jsdom 테스트처럼 이를 지원하지 않는 환경에서는 아무것도 관찰하지 않고 debug 경고만 남기며, 다른 트리거는 그대로 동작합니다. `threshold`와 `rootMargin` 조합마다 `IntersectionObserver` 하나를 공유합니다. 뷰포트보다 큰 요소는 도달 가능한 노출 비율을 기준으로 다시 관찰합니다. `minVisibleMs`를 지정하면 해당 시간 동안 노출 비율이 기준 이상으로 유지되어야 합니다. 비율이 기준 아래로 떨어지면 다음에 기준에 도달했을 때 시간을 처음부터 잽니다. 탭이 숨겨진 동안에는 노출 시간을 집계하지 않고, 탭이 다시 표시되면 관찰을 재시작합니다. 따라서 백그라운드 탭에서 열린 페이지는 노출을 보고하지 않습니다. `once: false`이면 노출 조건을 충족하는 구간마다 한 번 전송합니다.
 - **scroll-depth**는 `window` 또는 `container` 셀렉터와 일치하는 요소의 스크롤을 관찰합니다. 셀렉터는 요소가 DOM에 연결될 때 `document.querySelector`로 찾습니다. 마일스톤은 `0..1` 사이의 비율로 지정하며, 범위를 벗어난 값은 잘라내고 중복을 제거한 뒤 정렬합니다. 요소별로 각 마일스톤에 처음 도달했을 때 params에 `scrollDepth`와 `scrollDepthPercent`를 추가해 전송하고, 마지막 마일스톤 이후에는 해당 요소의 관찰을 중단합니다. 스크롤 영역이 없는 짧은 문서는 깊이 1을 즉시 전송합니다. `milestones`가 비어 있거나 `container`와 일치하는 요소가 없으면 debug 모드에서 경고를 남기고 아무것도 연결하지 않습니다.
 
 ### 커스텀 트리거
@@ -545,7 +563,7 @@ export const ga4: Adapter<Ga4Payload> = {
 ```
 
 - 어댑터 이름은 고유해야 합니다. 등록되지 않은 어댑터를 가리키는 타깃은 건너뛰며, debug 모드에서는 경고를 남깁니다.
-- 어댑터에서 예외가 발생하거나 Promise가 reject되어도 다른 어댑터나 `fire()` 호출자에게 오류를 전달하지 않습니다. `onError`는 오류가 발생한 단계(`setup`, `resolve`, `send`, `flush`, `teardown`)와 이벤트 정보를 함께 받습니다.
+- 어댑터에서 예외가 발생하거나 Promise가 reject되어도 다른 어댑터나 `fire()` 호출자에게 오류를 전달하지 않습니다. `onError`는 오류가 발생한 단계(`setup`, `validation`, `middleware`, `resolve`, `send`, `flush`, `teardown`)와 이벤트 정보를 함께 받습니다.
 - `tracker.setAdapterEnabled('ga4', false)`는 이벤트 맵을 변경하지 않고 특정 어댑터의 전송을 중단합니다. 사용자 동의 상태에 따라 벤더별 전송 여부를 바꿀 때 사용할 수 있습니다.
 - `await tracker.flush()`는 모든 어댑터의 `flush`를 호출합니다. `tracker.destroy()`는 `teardown`을 호출하고 이후의 `fire()`를 무시합니다.
 
@@ -580,7 +598,7 @@ tracker.fire('newsletter-submit', { plan: 'pro' }); // params는 맵에 대해 �
 
 ### 미들웨어
 
-미들웨어는 `fire()`가 생성한 이벤트를 타깃별 페이로드로 변환하기 전에 실행됩니다. 같은 이벤트나 수정한 이벤트를 `next`에 전달하면 다음 단계로 진행하고, `next`를 호출하지 않으면 해당 이벤트를 전송하지 않습니다.
+미들웨어는 `fire()`가 생성한 이벤트를 타깃별 페이로드로 변환하기 전에 실행됩니다. 같은 이벤트나 수정한 이벤트를 `next`에 전달하면 다음 단계로 진행하고, `next`를 호출하지 않으면 해당 이벤트를 전송하지 않습니다. 미들웨어에서 예외가 발생해도 `fire()` 호출자에게는 전달하지 않습니다. 해당 이벤트는 전송하지 않고 `middleware` 단계로 `onError`에 넘깁니다.
 
 ```ts
 import type { Middleware } from 'declarative-tracker';
@@ -611,7 +629,7 @@ const dedupeImpressions: Middleware = (event, next) => {
 
 ```tsx
 import { createTracker } from 'declarative-tracker';
-import { createTrackingHooks, trackAttrs, TrackingProvider } from 'declarative-tracker/react';
+import { createTrackingHooks, TrackingProvider } from 'declarative-tracker/react';
 
 export const tracker = createTracker({ events, adapters });
 export const { useTracker, useFire, useTrackProps } = createTrackingHooks<typeof events>();
@@ -629,15 +647,13 @@ function App() {
 
 ### 요소 표시하기
 
-`trackAttrs`는 순수한 `data-*` 속성만 반환하므로 직접 작성한 `onClick`이나 `ref`와 충돌하지 않습니다. 이벤트 맵에 한 번 바인딩하면 모든 호출이 타입 검사를 받습니다.
-
-```ts
-export const attrs = createTrackAttrs<typeof events>();
-```
+`tracker.attrs()`는 `data-*` 속성을 반환하고, 트래커의 이벤트 맵을 기준으로 키와 params를 검사합니다. 필수 필드가 있는 이벤트는 params 객체를 전달해야 합니다.
 
 ```tsx
-<section {...attrs('hero-view', { variant: 'a' })}>
+<button {...tracker.attrs('product-click', { productId: 'p1', position: 1 })}>Product 1</button>
 ```
+
+감시에 쓰는 접두사를 바꿨다면 세 번째 인자로 같은 접두사를 전달합니다. 트래커 인스턴스 없이 타입이 지정된 헬퍼만 필요할 때는 `createTrackAttrs<typeof events>()`를 사용합니다.
 
 이벤트 맵에 바인딩하지 않은 `trackAttrs(key, params?, prefix?)`도 사용할 수 있습니다. 타입 검사가 필요하면 `trackAttrs<typeof events, 'hero-view'>(...)`처럼 두 제네릭을 직접 지정합니다. 두 API는 `declarative-tracker/dom`에서도 제공하므로 React 외의 환경에서도 사용할 수 있습니다.
 
@@ -650,7 +666,7 @@ function ProductButton({ product }) {
 }
 ```
 
-전송 시점에 최신 params를 읽습니다. 요소에 이미 ref가 있다면 함께 넘기면 둘 다 채워집니다. `useTrackProps(key, params, { ref: myRef })`처럼 씁니다.
+전송 시점에 최신 params를 읽습니다. 기존 ref는 `useTrackProps(key, params, { ref: myRef })`로 함께 넘길 수 있습니다. `myRef`가 바뀌면 이전 ref를 해제하고 새 ref를 연결합니다. React 19 콜백 ref가 반환한 정리 함수도 호출합니다.
 
 ### 코드에서 발생시키기
 

@@ -50,6 +50,7 @@
     </style>
   </head>
   <body>
+    <aside id="validation-status" class="validation-status" role="status"></aside>
     <!-- 문서 전체 스크롤 깊이 -->
     <div data-track="page-scroll">
       <!-- impression: 1초 이상 보이면 1회 -->
@@ -61,13 +62,13 @@
       <section data-track-ctx-list="featured">
         <h2>Featured</h2>
         <div class="grid">
-          <button data-track="product-click" data-track-product-id="p1" data-track-position="1">
+          <button data-track="product-click" data-track-params='{"productId":"p1","position":1}'>
             Product 1
           </button>
-          <button data-track="product-click" data-track-product-id="p2" data-track-position="2">
+          <button data-track="product-click" data-track-params='{"productId":"p2","position":2}'>
             Product 2
           </button>
-          <button data-track="product-click" data-track-product-id="p3" data-track-position="3">
+          <button data-track="product-click" data-track-params='{"productId":"p3","position":3}'>
             Product 3
           </button>
         </div>

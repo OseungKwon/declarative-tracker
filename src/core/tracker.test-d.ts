@@ -3,7 +3,7 @@ import { describe, expectTypeOf, it } from 'vitest';
 import type { Adapter } from './adapter';
 import { defineEvent, defineEvents } from './define';
 import { createTracker } from './tracker';
-import type { TrackingEvent } from './types';
+import type { EventParams, TrackingEvent } from './types';
 
 const events = defineEvents({
   'banner-click': defineEvent({
@@ -16,6 +16,53 @@ const events = defineEvents({
 });
 
 const tracker = createTracker({ events });
+
+describe('tracker.attrs', () => {
+  const productParams = {
+    '~standard': {
+      version: 1 as const,
+      vendor: 'test',
+      validate: (value: unknown) => ({ value: value as { productId: string; position: number } }),
+    },
+  };
+  const schemaEvents = defineEvents({
+    'product-click': defineEvent({
+      trigger: 'click',
+      schema: productParams,
+      targets: {
+        ga4: ({ params }) => {
+          expectTypeOf(params.position).toEqualTypeOf<number>();
+          return { index: params.position };
+        },
+      },
+    }),
+  });
+  const schemaTracker = createTracker({ events: schemaEvents });
+
+  it('schema에서 숫자 params를 추론하고, 이벤트별 필수 params를 요구한다', () => {
+    expectTypeOf<EventParams<typeof schemaEvents, 'product-click'>>().toEqualTypeOf<{
+      productId: string;
+      position: number;
+    }>();
+    schemaTracker.attrs('product-click', { productId: 'p1', position: 1 });
+    // @ts-expect-error 필수 params가 빠져 있다
+    schemaTracker.attrs('product-click');
+    // @ts-expect-error 필수 position이 빠져 있다
+    schemaTracker.attrs('product-click', { productId: 'p1' });
+    // @ts-expect-error position은 number다
+    schemaTracker.attrs('product-click', { productId: 'p1', position: '1' });
+    // @ts-expect-error 등록되지 않은 키다
+    schemaTracker.attrs('product-view', { productId: 'p1', position: 1 });
+  });
+
+  it('타입으로만 선언한 이벤트도 검사하고, 필수 params가 없으면 생략한다', () => {
+    tracker.attrs('banner-click', { bannerId: 'b1', position: 1 }, 'data-analytics');
+    // @ts-expect-error bannerId는 필수다
+    tracker.attrs('banner-click');
+    tracker.attrs('all-optional');
+    tracker.attrs('no-params');
+  });
+});
 
 describe('tracker.fire', () => {
   it('등록된 키만 받는다', () => {

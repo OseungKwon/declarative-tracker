@@ -1,6 +1,7 @@
 import type { TrackingEvent } from './types';
 
-export type ErrorPhase = 'setup' | 'resolve' | 'send' | 'flush' | 'teardown';
+export type ErrorPhase =
+  'setup' | 'validation' | 'middleware' | 'resolve' | 'send' | 'flush' | 'teardown';
 
 export interface ErrorInfo {
   phase: ErrorPhase;

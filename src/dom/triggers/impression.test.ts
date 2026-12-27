@@ -21,30 +21,36 @@ const events = defineEvents({
 });
 
 type Send = (payload: unknown, event: TrackingEvent) => void;
-type IOCallback = (entries: IntersectionObserverEntry[]) => void;
-
 class FakeIO {
   observe = vi.fn<(el: Element) => void>();
   unobserve = vi.fn<(el: Element) => void>();
   disconnect = vi.fn<() => void>();
 
   constructor(
-    readonly callback: IOCallback,
+    readonly callback: IntersectionObserverCallback,
     readonly options?: IntersectionObserverInit,
   ) {
     instances.push(this);
   }
 
   /** 요소가 보이거나 사라진 것으로 콜백을 부른다. 기본은 뷰포트 1000px, 요소 100px */
-  see(el: Element, isIntersecting = true, { height = 100, rootHeight = 1000 } = {}) {
-    this.callback([
-      {
-        target: el,
-        isIntersecting,
-        boundingClientRect: { height } as DOMRectReadOnly,
-        rootBounds: { height: rootHeight } as DOMRectReadOnly,
-      } as IntersectionObserverEntry,
-    ]);
+  see(
+    el: Element,
+    isIntersecting = true,
+    { height = 100, rootHeight = 1000, ratio = isIntersecting ? 1 : 0 } = {},
+  ) {
+    this.callback(
+      [
+        {
+          target: el,
+          isIntersecting,
+          intersectionRatio: ratio,
+          boundingClientRect: { height } as DOMRectReadOnly,
+          rootBounds: { height: rootHeight } as DOMRectReadOnly,
+        } as IntersectionObserverEntry,
+      ],
+      this as unknown as IntersectionObserver,
+    );
   }
 }
 
@@ -84,6 +90,21 @@ afterEach(() => {
 });
 
 describe('impressionTrigger', () => {
+  it('IntersectionObserver가 없으면 경고만 하고 observe를 멈추지 않는다', () => {
+    vi.stubGlobal('IntersectionObserver', undefined);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    document.body.innerHTML = `<div data-track="hero"></div><div data-track="card"></div>`;
+
+    expect(() => {
+      unmount = observe(createTracker({ events, debug: true }), {
+        triggers: [impressionTrigger()],
+      });
+    }).not.toThrow();
+
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.calls[0]?.[0]).toContain('IntersectionObserver');
+  });
+
   it('기본 threshold 0.5, rootMargin 0px로 관찰한다', () => {
     setup(`<div data-track="hero"></div>`);
 
@@ -132,6 +153,27 @@ describe('impressionTrigger', () => {
     expect(send).toHaveBeenCalledOnce();
   });
 
+  it('threshold를 충족한 시간만 연속 노출로 센다', () => {
+    vi.useFakeTimers();
+    setup(`<div data-track="card"></div>`);
+    const el = document.querySelector('div');
+    if (!el) throw new Error('no el');
+
+    const observer = instances[0];
+    observer?.see(el, true, { ratio: 0.1 });
+    vi.advanceTimersByTime(1000);
+    expect(send).not.toHaveBeenCalled();
+
+    observer?.see(el, true, { ratio: 0.2 });
+    vi.advanceTimersByTime(500);
+    observer?.see(el, true, { ratio: 0.1 });
+    observer?.see(el, true, { ratio: 0.2 });
+    vi.advanceTimersByTime(999);
+    expect(send).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
   it('minVisibleMs 전에 사라지면 보내지 않는다', () => {
     vi.useFakeTimers();
     setup(`<div data-track="card"></div>`);
@@ -157,7 +199,11 @@ describe('impressionTrigger', () => {
     expect(send).toHaveBeenCalledOnce();
     expect(instances[0]?.unobserve).not.toHaveBeenCalled();
 
-    instances[0]?.see(el, false);
+    instances[0]?.see(el, true, { ratio: 0.9 });
+    vi.advanceTimersByTime(100);
+    expect(send).toHaveBeenCalledOnce();
+
+    instances[0]?.see(el, true, { ratio: 0.4 });
     instances[0]?.see(el);
     vi.advanceTimersByTime(100);
     expect(send).toHaveBeenCalledTimes(2);
@@ -220,7 +266,10 @@ describe('impressionTrigger', () => {
     expect(instances[1]?.options).toEqual({ threshold: 0.25, rootMargin: '0px' });
     expect(instances[1]?.observe).toHaveBeenCalledWith(el);
 
-    instances[1]?.see(el, true, { height: 2000, rootHeight: 1000 });
+    instances[0]?.see(el, true, { height: 2000, rootHeight: 1000, ratio: 0.5 });
+    instances[1]?.see(el, true, { height: 2000, rootHeight: 1000, ratio: 0.24 });
+    expect(send).not.toHaveBeenCalled();
+    instances[1]?.see(el, true, { height: 2000, rootHeight: 1000, ratio: 0.25 });
     expect(send).toHaveBeenCalledOnce();
   });
 

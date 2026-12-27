@@ -15,6 +15,8 @@ describe('trackAttrs', () => {
     expectTypeOf(events).toHaveProperty('banner-click');
     trackAttrs<M, 'banner-click'>('banner-click', { bannerId: 'x' });
     trackAttrs<M, 'no-params'>('no-params');
+    // @ts-expect-error 필수 params가 빠져 있다
+    trackAttrs<M, 'banner-click'>('banner-click');
     // @ts-expect-error 선언하지 않은 params 키다
     trackAttrs<M, 'banner-click'>('banner-click', { nope: 1 });
     // @ts-expect-error 등록되지 않은 키는 받지 않는다
@@ -32,6 +34,8 @@ describe('createTrackAttrs', () => {
   it('호출할 때 제네릭 없이 키와 params를 검사한다', () => {
     expectTypeOf(attrs('banner-click', { bannerId: 'x' })).toEqualTypeOf<Record<string, string>>();
     attrs('no-params');
+    // @ts-expect-error 필수 params가 빠져 있다
+    attrs('banner-click');
     // @ts-expect-error 선언하지 않은 params 키다
     attrs('banner-click', { nope: 1 });
     // @ts-expect-error 등록되지 않은 키는 받지 않는다

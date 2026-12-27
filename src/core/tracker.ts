@@ -1,12 +1,15 @@
 import type { Adapter } from './adapter';
 import { createAdapterRegistry } from './adapter-registry';
-import type { ErrorHandler } from './errors';
+import { type TrackAttrsFor, trackAttrs } from './attrs';
+import { type ErrorHandler, guard } from './errors';
+import { createEventValidator, type ValidationIssue } from './event-validator';
 import { createLogger, type Logger, type LoggerOption } from './logger';
 import type {
   EventKeys,
   EventMap,
   EventParams,
   Params,
+  ParamsArgs,
   TargetMap,
   TrackingContext,
   TrackingEvent,
@@ -14,6 +17,7 @@ import type {
 } from './types';
 
 export type { ErrorHandler, ErrorInfo, ErrorPhase } from './errors';
+export type { ValidationIssue } from './event-validator';
 
 export type Middleware = (event: TrackingEvent, next: (event: TrackingEvent) => void) => void;
 
@@ -23,6 +27,7 @@ export interface TrackerOptions<M extends EventMap> {
   context?: TrackingContext;
   middleware?: Middleware[];
   onError?: ErrorHandler;
+  onValidationIssue?: (issue: ValidationIssue) => void;
   debug?: boolean;
   logger?: LoggerOption;
 }
@@ -32,17 +37,12 @@ export interface FireMeta {
   element?: Element;
 }
 
-type RequiredKeys<T> = {
-  [K in keyof T]-?: Record<never, never> extends Pick<T, K> ? never : K;
-}[keyof T];
-
-export type FireArgs<P extends Params> = [RequiredKeys<P>] extends [never]
-  ? [params?: P, meta?: FireMeta]
-  : [params: P, meta?: FireMeta];
+export type FireArgs<P extends Params> = ParamsArgs<P, [meta?: FireMeta]>;
 
 export interface Tracker<M extends EventMap = EventMap> {
   readonly events: M;
   readonly logger: Logger;
+  attrs: TrackAttrsFor<M, [prefix?: string]>;
   fire: <K extends EventKeys<M>>(key: K, ...args: FireArgs<EventParams<M, K>>) => void;
   getContext(): TrackingContext;
   setContext(patch: TrackingContext): void;
@@ -55,7 +55,7 @@ export interface Tracker<M extends EventMap = EventMap> {
 
 /** 이벤트 맵과 어댑터로 트래커를 만든다. */
 export function createTracker<M extends EventMap>(options: TrackerOptions<M>): Tracker<M> {
-  const { events, adapters = [], middleware = [], debug = false } = options;
+  const { events, adapters = [], middleware = [], debug = false, onValidationIssue } = options;
   const log = createLogger(debug, options.logger);
   const onError: ErrorHandler =
     options.onError ??
@@ -109,24 +109,15 @@ export function createTracker<M extends EventMap>(options: TrackerOptions<M>): T
     dispatch,
   );
 
-  const asyncSchemaWarned = new Set<string>();
+  const validateEvent = createEventValidator({
+    events,
+    debug,
+    logger: log,
+    onError,
+    onValidationIssue,
+  });
 
-  /** debug일 때 이벤트 정의의 schema로 params를 검사해 경고만 남긴다. 이벤트는 그대로 보낸다. */
-  function validateParams(key: string, params: Params): void {
-    const schema = events[key]?.schema;
-    if (!schema) return;
-    const result = schema['~standard'].validate(params);
-    if (result instanceof Promise) {
-      if (!asyncSchemaWarned.has(key)) {
-        asyncSchemaWarned.add(key);
-        log.warn(`schema for "${key}" validates asynchronously; skipped`);
-      }
-      return;
-    }
-    if (result.issues) log.warn(`invalid params for "${key}"`, result.issues);
-  }
-
-  /** 이벤트를 만들어 파이프라인에 태운다. */
+  /** 이벤트를 만들어 파이프라인에 태운다. 미들웨어가 던지면 이벤트를 버리고 onError로 보낸다. */
   function fire(key: string, params?: Params, meta?: FireMeta): void {
     if (destroyed) {
       log.warn(`fire("${key}") ignored: tracker is destroyed`);
@@ -136,8 +127,6 @@ export function createTracker<M extends EventMap>(options: TrackerOptions<M>): T
       log.warn(`fire("${key}") ignored: no such event`);
       return;
     }
-    if (debug) validateParams(key, params ?? {});
-
     const event: TrackingEvent = {
       key,
       trigger: meta?.trigger ?? 'manual',
@@ -147,12 +136,20 @@ export function createTracker<M extends EventMap>(options: TrackerOptions<M>): T
     };
     if (meta?.element) event.element = meta.element;
 
-    pipeline(event);
+    validateEvent?.(event);
+    guard(
+      () => {
+        pipeline(event);
+      },
+      { phase: 'middleware', event },
+      onError,
+    );
   }
 
   return {
     events,
     logger: log,
+    attrs: trackAttrs<M, EventKeys<M>>,
     fire,
     getContext: () => ({ ...context }),
     setContext(patch) {

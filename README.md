@@ -246,12 +246,9 @@ Or keep the events flowing and mute one vendor: `tracker.setAdapterEnabled('apps
 ### A React component
 
 ```tsx
-const { useTrackProps } = createTrackingHooks<typeof events>();
-
 function ProductCard({ product }) {
-  const track = useTrackProps('product-click', { productId: product.id });
   return (
-    <a {...track} href={product.url}>
+    <a {...tracker.attrs('product-click', { productId: product.id })} href={product.url}>
       {product.name}
     </a>
   );
@@ -299,7 +296,7 @@ ESM and CJS builds ship with type declarations. React is an optional peer depend
    adapters: ga4.send(payload, event), amplitude.send(payload, event)
 ```
 
-`observe()` runs once. It scans the root, watches the DOM with a `MutationObserver`, and attaches or detaches triggers as elements come and go. Params are read at send time, so attributes can change after the element appears.
+`observe()` runs once. It scans the root, watches the DOM with a `MutationObserver`, and attaches or detaches triggers as elements come and go. Params are read at send time, so attributes can change after the element appears. With the default root, calls made before `document.body` exists wait for `DOMContentLoaded`. Call the returned cleanup function to cancel a pending start or stop an active observation.
 
 ## Defining events
 
@@ -365,7 +362,7 @@ export const events = defineEvents({
 });
 ```
 
-`params` here is a type-only declaration and is never read at runtime. Both styles produce the same map, and everything downstream (`fire`, `trackAttrs`, hooks) works the same.
+`params` here is a type-only declaration and is never read at runtime. Both styles produce the same map, and everything downstream (`fire`, `tracker.attrs`, hooks) works the same.
 
 ### Validating params at runtime
 
@@ -374,20 +371,41 @@ Types catch mistakes in code, not in markup. A `data-track-price="abc"` or a mis
 ```ts
 import { z } from 'zod';
 
+const productClickParams = z.object({ productId: z.string(), position: z.number() });
+
 const events = defineEvents({
   'product-click': defineEvent({
     trigger: 'click',
-    schema: z.object({ productId: z.string(), price: z.coerce.number() }),
+    schema: productClickParams,
     targets: { ga4: (e) => ({ name: 'select_item', params: { item_id: e.params.productId } }) },
   }),
 });
 ```
 
-- With `debug: true`, every `fire()` runs the schema on the merged params and logs a warning with the issues. The event is still sent as-is; validation never blocks or transforms.
-- With `debug` off, the schema is never called, so there is no cost in production.
+- With `debug: true`, every event runs the schema on the merged params. A warning includes the event key, the failing field paths, and the schema messages. The event still uses its original params.
+- Individual HTML attributes are strings. Use `data-track-params='{"productId":"p1","position":1}'` for a numeric position in HTML.
+- Pass `onValidationIssue(issue)` to receive each issue independently of the console. The issue contains `eventKey`, `path`, `message`, and `element` when the event has a DOM source. A root-level issue has an empty path.
+- Validation runs when `debug` is enabled or `onValidationIssue` is set. Callbacks run even when console logging is disabled.
 - Validation is synchronous. A schema whose `validate` returns a Promise is skipped with a one-time warning per event, so use a synchronous schema.
 - `defineEvent` takes the params type from the schema's output, so `schema` replaces `params: {} as ...`. With `defineEvents<Events>`, the schema's output must match the interface.
 - The library has no dependency on any schema library. It only reads the `~standard` property the spec defines.
+
+Collect issues in a test and check them after exercising a flow. Use the same callback to display a development status in the app.
+
+```ts
+import type { ValidationIssue } from 'declarative-tracker';
+
+const issues: ValidationIssue[] = [];
+const tracker = createTracker({
+  events,
+  onValidationIssue: (issue) => issues.push(issue),
+});
+
+// Start observation and exercise the user flow before asserting.
+expect(issues).toEqual([]);
+```
+
+Errors thrown by the validation callback go to `onError` with the `validation` phase.
 
 ### The event object
 
@@ -458,8 +476,8 @@ observe(tracker, { triggers: [clickTrigger({ phase: 'bubble' }), impressionTrigg
 
 Notes on the built-ins:
 
-- **click / submit** use one delegated listener on the root, in the capture phase by default so `stopPropagation()` in app code does not hide interactions. Pass `phase: 'bubble'` to the factory if you want interactions that called `stopPropagation()` excluded. `preventDefault()` does not affect either phase.
-- **impression** shares one `IntersectionObserver` per distinct `threshold`/`rootMargin`. Elements taller than the viewport are re-observed at a ratio they can actually reach. `minVisibleMs` requires continuous visibility; leaving early cancels. While the tab is hidden nothing counts, and when it becomes visible observation restarts, so a page opened in a background tab does not report impressions. `once: false` re-sends every time the element re-enters.
+- **click / submit** use one delegated listener on the root, in the capture phase by default so `stopPropagation()` in app code does not hide interactions. When the closest tracked element belongs to another trigger, the search continues up the ancestors, so an impression-tracked child does not swallow a click on the card around it; when tracked elements of the same trigger nest, only the innermost one sends. Pass `phase: 'bubble'` to the factory if you want interactions that called `stopPropagation()` excluded. `preventDefault()` does not affect either phase.
+- **impression** needs `IntersectionObserver`; where there is none (a jsdom test without a polyfill, for instance) nothing is observed and a debug warning is logged, while the other triggers keep working. It shares one `IntersectionObserver` per distinct `threshold`/`rootMargin`. Elements taller than the viewport are re-observed at a ratio they can actually reach. `minVisibleMs` requires the visible ratio to stay at or above the threshold for the full duration. Dropping below it restarts the timer on the next qualifying observation. While the tab is hidden nothing counts, and when it becomes visible observation restarts, so a page opened in a background tab does not report impressions. `once: false` sends once per period of qualifying visibility.
 - **scroll-depth** attaches to `window`, or to the element matched by `container` (a selector resolved with `document.querySelector` when the element is attached). Milestones are fractions `0..1`, clamped, deduplicated, and sorted; each sends once per element and adds `scrollDepth` and `scrollDepthPercent` to params, and the element stops listening after its last milestone. A document too short to scroll reports depth 1 immediately. An empty `milestones` list or a `container` that matches nothing logs a warning in debug mode and attaches nothing.
 
 ### Custom triggers
@@ -545,7 +563,7 @@ export const ga4: Adapter<Ga4Payload> = {
 ```
 
 - Adapter names must be unique. A target that names an adapter that is not registered is skipped (with a warning in debug mode).
-- Errors thrown or rejected by one adapter never reach the others or the caller. They go to `onError` with the phase (`setup`, `resolve`, `send`, `flush`, `teardown`) and the event.
+- Errors thrown or rejected by one adapter never reach the others or the caller. They go to `onError` with the phase (`setup`, `validation`, `middleware`, `resolve`, `send`, `flush`, `teardown`) and the event.
 - `tracker.setAdapterEnabled('ga4', false)` pauses one adapter without touching the event map. Use it for consent gating.
 - `await tracker.flush()` calls every adapter's `flush`. `tracker.destroy()` calls `teardown` and ignores later `fire()`s.
 
@@ -580,7 +598,7 @@ The tracker never writes to the console on its own. Everything goes through a `L
 
 ### Middleware
 
-Middleware sits between `fire()` and the targets. Call `next` to continue, with the same or a modified event; skip it to drop the event.
+Middleware sits between `fire()` and the targets. Call `next` to continue, with the same or a modified event; skip it to drop the event. A middleware that throws never reaches the caller: the event is dropped and the error goes to `onError` with the `middleware` phase.
 
 ```ts
 import type { Middleware } from 'declarative-tracker';
@@ -611,7 +629,7 @@ const dedupeImpressions: Middleware = (event, next) => {
 
 ```tsx
 import { createTracker } from 'declarative-tracker';
-import { createTrackingHooks, trackAttrs, TrackingProvider } from 'declarative-tracker/react';
+import { createTrackingHooks, TrackingProvider } from 'declarative-tracker/react';
 
 export const tracker = createTracker({ events, adapters });
 export const { useTracker, useFire, useTrackProps } = createTrackingHooks<typeof events>();
@@ -629,15 +647,13 @@ function App() {
 
 ### Marking elements
 
-`trackAttrs` returns plain `data-*` attributes, nothing else, so it never collides with your own `onClick` or `ref`. Bind it to your event map once and every call is type-checked:
-
-```ts
-export const attrs = createTrackAttrs<typeof events>();
-```
+`tracker.attrs()` returns plain `data-*` attributes and checks the event key and params against the tracker's event map. Events with required params must receive the params object.
 
 ```tsx
-<section {...attrs('hero-view', { variant: 'a' })}>
+<button {...tracker.attrs('product-click', { productId: 'p1', position: 1 })}>Product 1</button>
 ```
+
+Pass a custom prefix as the third argument to match your observation settings. Use `createTrackAttrs<typeof events>()` when you need a typed helper without a tracker instance.
 
 The unbound `trackAttrs(key, params?, prefix?)` works without a map, or with both generics spelled out: `trackAttrs<typeof events, 'hero-view'>(...)`. Both live in `declarative-tracker/dom` too, so the same helper works outside React.
 
@@ -650,7 +666,7 @@ function ProductButton({ product }) {
 }
 ```
 
-It reads the latest params at send time. If the element already has a ref, pass it through and both are filled: `useTrackProps(key, params, { ref: myRef })`.
+It reads the latest params at send time. Pass an existing ref with `useTrackProps(key, params, { ref: myRef })`. Changing `myRef` detaches the previous ref and attaches the new one. React 19 callback refs can return a cleanup function.
 
 ### Firing from code
 

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { defineEvents } from '../core/define';
+import { defineEvent, defineEvents } from '../core/define';
 import { createTracker } from '../core/tracker';
 import { observe } from './observe';
 import type { Trigger, TriggerContext, TriggerInstance } from './trigger';
@@ -70,6 +70,26 @@ describe('mount', () => {
     vi.unstubAllGlobals();
   });
 
+  it('body가 생긴 뒤 감시를 시작하고 시작 전에 취소할 수 있다', () => {
+    const body = document.body;
+    const tracker = createTracker({ events });
+    const active = fakeTrigger('click');
+    const cancelled = fakeTrigger('click');
+    body.remove();
+    try {
+      unmount = observe(tracker, { triggers: [active] });
+      observe(tracker, { triggers: [cancelled] })();
+      expect(active.ctx).toBeUndefined();
+    } finally {
+      document.documentElement.append(body);
+    }
+
+    body.innerHTML = `<button data-track="banner-click"></button>`;
+    document.dispatchEvent(new Event('DOMContentLoaded'));
+    expect(active.attach).toHaveBeenCalledOnce();
+    expect(cancelled.ctx).toBeUndefined();
+  });
+
   it('처음에 있던 요소를 트리거에 붙이고 options를 넘긴다', () => {
     document.body.innerHTML = `
       <button data-track="banner-click"></button>
@@ -118,12 +138,46 @@ describe('mount', () => {
     expect(warn.mock.calls[0]?.[0]).toContain('"impression"');
   });
 
+  it('트리거의 attach가 throw해도 나머지 요소는 계속 붙인다', () => {
+    document.body.innerHTML = `
+      <div data-track="hero-view"></div>
+      <button data-track="banner-click"></button>`;
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const impression = fakeTrigger('impression');
+    impression.attach.mockImplementation(() => {
+      throw new Error('attach boom');
+    });
+    const click = fakeTrigger('click');
+
+    expect(() => {
+      unmount = observe(createTracker({ events }), { triggers: [impression, click] });
+    }).not.toThrow();
+
+    expect(click.attach).toHaveBeenCalledOnce();
+    expect(error).toHaveBeenCalledOnce();
+  });
+
   it('트리거 이름이 겹치면 throw한다', () => {
+    const click = fakeTrigger('click');
     expect(() =>
       observe(createTracker({ events }), {
-        triggers: [fakeTrigger('click'), fakeTrigger('click')],
+        triggers: [click, fakeTrigger('click')],
       }),
     ).toThrow('duplicate trigger name "click"');
+    expect(click.ctx).toBeUndefined();
+  });
+
+  it('setup에 실패하면 앞서 시작한 트리거를 정리한다', () => {
+    const click = fakeTrigger('click');
+    const impression = fakeTrigger('impression');
+    impression.setup = () => {
+      throw new Error('setup boom');
+    };
+
+    expect(() => observe(createTracker({ events }), { triggers: [click, impression] })).toThrow(
+      'setup boom',
+    );
+    expect(click.destroy).toHaveBeenCalledOnce();
   });
 
   it('나중에 추가된 서브트리의 요소를 붙인다', async () => {
@@ -165,6 +219,49 @@ describe('mount', () => {
 
     expect(click.attach).toHaveBeenCalledOnce();
     expect(click.detach).not.toHaveBeenCalled();
+  });
+
+  it('감시 범위 밖으로 옮기면 떼고, 돌아오면 다시 붙인다', async () => {
+    document.body.innerHTML = `<section><button data-track="banner-click"></button></section>`;
+    const root = document.querySelector('section');
+    const button = document.querySelector('button');
+    if (!root || !button) throw new Error('missing elements');
+    const click = fakeTrigger('click');
+    unmount = observe(createTracker({ events }), { root, triggers: [click] });
+
+    document.body.append(button);
+    expect(click.ctx?.fire(button)).toBe(false);
+    await flush();
+    expect(click.detach).toHaveBeenCalledWith(button);
+
+    root.append(button);
+    await flush();
+    expect(click.attach).toHaveBeenCalledTimes(2);
+  });
+
+  it('문서에 연결되지 않은 root도 하위 변경을 감시한다', async () => {
+    const root = document.createElement('section');
+    const click = fakeTrigger('click');
+    unmount = observe(createTracker({ events }), { root, triggers: [click] });
+
+    root.innerHTML = `<button data-track="banner-click"></button>`;
+    await flush();
+    expect(click.attach).toHaveBeenCalledOnce();
+  });
+
+  it('한 배치에서 키가 여러 번 바뀌어도 최종 키를 한 번만 연결한다', async () => {
+    document.body.innerHTML = `<div data-track="banner-click"></div>`;
+    const click = fakeTrigger('click');
+    const impression = fakeTrigger('impression');
+    unmount = observe(createTracker({ events }), { triggers: [click, impression] });
+
+    const el = document.querySelector('div');
+    el?.setAttribute('data-track', 'manual-only');
+    el?.setAttribute('data-track', 'hero-view');
+    await flush();
+
+    expect(click.detach).toHaveBeenCalledOnce();
+    expect(impression.attach).toHaveBeenCalledOnce();
   });
 
   it('data-track 값이 바뀌면 떼고 다시 붙인다', async () => {
@@ -218,6 +315,70 @@ describe('mount', () => {
       document.querySelector('[data-analytics]'),
       undefined,
     );
+  });
+
+  it('Vanilla 마크업에서 이벤트가 발생하면 누락되거나 타입이 잘못된 params를 경고한다', () => {
+    const logger = { warn: vi.fn(), error: vi.fn() };
+    const send = vi.fn();
+    const validatedEvents = defineEvents({
+      'product-click': defineEvent({
+        trigger: 'click',
+        schema: {
+          '~standard': {
+            version: 1,
+            vendor: 'test',
+            validate(input) {
+              const { productId, position } = input as Record<string, unknown>;
+              if (typeof productId !== 'string') {
+                return { issues: [{ path: ['productId'], message: 'expected string' }] };
+              }
+              if (typeof position !== 'number') {
+                return { issues: [{ path: [{ key: 'position' }], message: 'expected number' }] };
+              }
+              return { value: { productId, position } };
+            },
+          },
+        },
+        targets: { log: (e) => e.params },
+      }),
+    });
+    document.body.innerHTML = `
+      <section data-track-ctx-product-id="p1">
+        <button id="valid" data-track="product-click" data-track-params='{"position":1}'></button>
+        <button id="wrong-type" data-track="product-click" data-track-position="1"></button>
+      </section>
+      <button id="missing" data-track="product-click" data-track-params='{"position":1}'></button>
+    `;
+    unmount = observe(
+      createTracker({
+        events: validatedEvents,
+        adapters: [{ name: 'log', send }],
+        debug: true,
+        logger,
+      }),
+    );
+
+    document.getElementById('valid')?.click();
+    expect(send).toHaveBeenCalledWith(
+      { productId: 'p1', position: 1 },
+      expect.objectContaining({ trigger: 'click' }),
+    );
+    expect(logger.warn).not.toHaveBeenCalled();
+
+    document.getElementById('missing')?.click();
+    document.getElementById('wrong-type')?.click();
+    expect(logger.warn).toHaveBeenCalledTimes(2);
+    expect(logger.warn).toHaveBeenNthCalledWith(
+      1,
+      'invalid params for "product-click": productId: expected string',
+      [{ path: ['productId'], message: 'expected string' }],
+    );
+    expect(logger.warn).toHaveBeenNthCalledWith(
+      2,
+      'invalid params for "product-click": position: expected number',
+      [{ path: [{ key: 'position' }], message: 'expected number' }],
+    );
+    expect(send).toHaveBeenCalledTimes(3);
   });
 
   it('unmount하면 트리거를 destroy하고 감시를 멈춘다', async () => {

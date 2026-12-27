@@ -18,38 +18,56 @@ const noop: Unobserve = () => undefined;
 export function observe(tracker: Tracker, options: ObserveOptions = {}): Unobserve {
   if (typeof document === 'undefined') return noop;
 
-  const { root = document.body, prefix = DEFAULT_PREFIX, triggers = defaultTriggers() } = options;
+  const doc = document;
+  const getBody = () => doc.body as HTMLElement | null;
+  const { root = getBody(), prefix = DEFAULT_PREFIX, triggers = defaultTriggers() } = options;
+  if (!root) {
+    let stop = noop;
+    const start = () => {
+      const body = getBody();
+      if (body) stop = observeRoot(tracker, body, prefix, triggers);
+    };
+    doc.addEventListener('DOMContentLoaded', start, { once: true });
+    return () => {
+      doc.removeEventListener('DOMContentLoaded', start);
+      stop();
+    };
+  }
+  return observeRoot(tracker, root, prefix, triggers);
+}
+
+function observeRoot(
+  tracker: Tracker,
+  root: Element,
+  prefix: string,
+  triggers: Trigger[],
+): Unobserve {
   const { events, logger } = tracker;
   const selector = `[${prefix}]`;
   const warn = (message: string) => {
     logger.warn(message);
   };
 
-  const instances = new Map<TriggerName, TriggerInstance>();
+  const names = new Set<TriggerName>();
   for (const trigger of triggers) {
-    if (instances.has(trigger.name)) {
+    if (names.has(trigger.name)) {
       throw new Error(`[declarative-tracker] duplicate trigger name "${trigger.name}"`);
     }
-    instances.set(
-      trigger.name,
-      trigger.setup({
-        root,
-        prefix,
-        logger,
-        fire: (el, extra) => fireFrom(el, trigger.name, extra),
-      }),
-    );
+    names.add(trigger.name);
   }
 
-  let attached = new WeakMap<Element, TriggerInstance>();
+  const instances = new Map<TriggerName, TriggerInstance>();
+  let attached = new WeakMap<Element, { key: string; instance: TriggerInstance }>();
+  let unmounted = false;
   const warnedTriggers = new Set<string>();
 
   /** 요소의 params를 지금 읽어서 fire한다. 키의 트리거가 다르면 보내지 않는다. */
   function fireFrom(el: Element, trigger: TriggerName, extra?: Params): boolean {
+    if (unmounted || !root.contains(el)) return false;
+    const key = el.getAttribute(prefix);
+    if (!key || !Object.hasOwn(events, key) || events[key]?.trigger !== trigger) return false;
     const resolved = resolveElement(el, { prefix, warn });
     if (!resolved) return false;
-    const definition = events[resolved.key];
-    if (definition?.trigger !== trigger) return false;
 
     const params = extra ? { ...resolved.params, ...extra } : resolved.params;
     (tracker as Tracker<Record<string, EventDefinition>>).fire(resolved.key, params, {
@@ -59,12 +77,14 @@ export function observe(tracker: Tracker, options: ObserveOptions = {}): Unobser
     return true;
   }
 
-  /** 키만 읽어 트리거에 연결한다. params는 전송 시점에 읽는다. */
-  function attach(el: Element): void {
-    if (attached.has(el)) return;
-    const key = el.getAttribute(prefix);
+  /** 키만 읽어 트리거에 연결한다. params는 전송 시점에 읽는다. 한 요소의 실패가 나머지를 막지 않는다. */
+  function reconcile(el: Element): void {
+    const key = root.contains(el) ? el.getAttribute(prefix) : null;
+    const previous = attached.get(el);
+    if (previous?.key === key) return;
+    if (previous) detach(el);
     if (!key) return;
-    const definition = events[key];
+    const definition = Object.hasOwn(events, key) ? events[key] : undefined;
     if (!definition) {
       warn(`no event named "${key}"`);
       return;
@@ -79,64 +99,91 @@ export function observe(tracker: Tracker, options: ObserveOptions = {}): Unobser
       }
       return;
     }
-    instance.attach(el, definition.options);
-    attached.set(el, instance);
+    try {
+      instance.attach(el, definition.options);
+    } catch (error) {
+      logger.error(`trigger "${definition.trigger}" failed to attach "${key}"`, error);
+      return;
+    }
+    if (!unmounted) attached.set(el, { key, instance });
   }
 
   function detach(el: Element): void {
-    const instance = attached.get(el);
-    if (!instance) return;
-    instance.detach?.(el);
+    const previous = attached.get(el);
+    if (!previous) return;
     attached.delete(el);
+    try {
+      previous.instance.detach?.(el);
+    } catch (error) {
+      logger.error('trigger failed to detach an element', error);
+    }
   }
 
   /** node 자신과 하위의 data-track 요소를 순회한다. */
   function eachTracked(node: Node, visit: (el: Element) => void): void {
-    if (!(node instanceof Element)) return;
-    if (node.hasAttribute(prefix)) visit(node);
-    if (node.childElementCount > 0) node.querySelectorAll(selector).forEach(visit);
+    if (node.nodeType !== 1) return;
+    const el = node as Element;
+    if (el.hasAttribute(prefix) || attached.has(el)) visit(el);
+    if (el.childElementCount > 0) el.querySelectorAll(selector).forEach(visit);
   }
 
-  /** 제거된 요소를 먼저 떼고 추가된 요소를 붙인다. 이동한 요소는 붙어 있는 채로 둔다. */
+  /** 배치의 최종 상태를 기준으로 요소마다 한 번만 처리한다. */
   function onMutations(records: MutationRecord[]): void {
-    const added: Node[] = [];
+    const changed = new Set<Element>();
+    const collect = (el: Element) => changed.add(el);
     for (const record of records) {
       if (record.type === 'attributes') {
-        const el = record.target as Element;
-        if (record.oldValue === el.getAttribute(prefix)) continue;
-        detach(el);
-        attach(el);
+        changed.add(record.target as Element);
         continue;
       }
-      record.removedNodes.forEach((node) => {
-        eachTracked(node, (el) => {
-          if (!el.isConnected) detach(el);
-        });
-      });
-      added.push(...record.addedNodes);
+      for (const node of record.removedNodes) eachTracked(node, collect);
+      for (const node of record.addedNodes) eachTracked(node, collect);
     }
-    for (const node of added) {
-      if (node.isConnected) eachTracked(node, attach);
+    for (const el of changed) {
+      if (unmounted) break;
+      reconcile(el);
     }
   }
 
-  eachTracked(root, attach);
-
-  const observer = new MutationObserver(onMutations);
-  observer.observe(root, {
-    childList: true,
-    subtree: true,
-    attributes: true,
-    attributeFilter: [prefix],
-    attributeOldValue: true,
-  });
-
-  let unmounted = false;
-  return () => {
+  let observer: MutationObserver | undefined;
+  function stop() {
     if (unmounted) return;
     unmounted = true;
-    observer.disconnect();
-    for (const instance of instances.values()) instance.destroy();
+    observer?.disconnect();
+    for (const [name, instance] of instances) {
+      try {
+        instance.destroy();
+      } catch (error) {
+        logger.error(`trigger "${name}" failed to destroy`, error);
+      }
+    }
+    instances.clear();
     attached = new WeakMap();
-  };
+  }
+
+  try {
+    for (const trigger of triggers) {
+      instances.set(
+        trigger.name,
+        trigger.setup({
+          root,
+          prefix,
+          logger,
+          fire: (el, extra) => fireFrom(el, trigger.name, extra),
+        }),
+      );
+    }
+    observer = new MutationObserver(onMutations);
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: [prefix],
+    });
+    eachTracked(root, reconcile);
+  } catch (error) {
+    stop();
+    throw error;
+  }
+  return stop;
 }
