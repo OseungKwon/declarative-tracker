@@ -1,6 +1,6 @@
 import { type Ref, type RefCallback, useCallback, useRef } from 'react';
 
-import type { EventKeys, EventMap, EventParams } from '../core/types';
+import type { EventKeys, EventMap, EventParams, ParamsArgs } from '../core/types';
 import { bindParams } from '../dom/params';
 import { DEFAULT_PREFIX } from '../dom/resolve';
 
@@ -13,11 +13,15 @@ export interface TrackPropsOptions {
   ref?: Ref<Element> | undefined;
 }
 
+export type TrackPropsArgs<M extends EventMap, K extends EventKeys<M>> = ParamsArgs<
+  EventParams<M, NoInfer<K>>,
+  [options?: TrackPropsOptions]
+>;
+
 /** 요소에 펼칠 data-track 속성과 ref를 만든다. params는 ref로 붙이고, options.ref가 있으면 같이 채운다. */
 export function useTrackProps<M extends EventMap, K extends EventKeys<M>>(
   key: K,
-  params?: EventParams<M, K>,
-  options: TrackPropsOptions = {},
+  ...[params, options = {}]: TrackPropsArgs<M, K>
 ): TrackProps {
   const { prefix = DEFAULT_PREFIX, ref: outer } = options;
 

@@ -14,7 +14,7 @@ import { useTrackProps } from './track-props';
 const events = defineEvents({
   'banner-click': {
     trigger: 'click',
-    params: {} as { id: string },
+    params: {} as { id: string; position?: number },
     targets: { log: (e) => e.params },
   },
   'page-view': { trigger: 'mount', targets: { log: (e) => e.params } },
@@ -65,6 +65,22 @@ describe('TrackingProvider', () => {
     await flush();
 
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it('tracker.attrs를 JSX에 펼치면 숫자 params가 이벤트에 그대로 들어간다', () => {
+    const { tracker, send } = makeTracker();
+    const { getByText } = render(
+      <TrackingProvider tracker={tracker}>
+        <button {...tracker.attrs('banner-click', { id: 'b1', position: 1 })}>go</button>
+      </TrackingProvider>,
+    );
+
+    getByText('go').click();
+
+    expect(send).toHaveBeenCalledWith(
+      { id: 'b1', position: 1 },
+      expect.objectContaining({ trigger: 'click' }),
+    );
   });
 
   it('observeOptions를 mount에 넘긴다', async () => {

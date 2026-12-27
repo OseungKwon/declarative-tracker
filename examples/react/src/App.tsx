@@ -2,7 +2,7 @@ import { TrackingProvider } from 'declarative-tracker/react';
 import { useState, useSyncExternalStore } from 'react';
 
 import { logStore } from './adapters';
-import { attrs, tracker, useTrackProps } from './tracking';
+import { tracker, useTrackProps } from './tracking';
 
 const PRODUCTS = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'];
 
@@ -22,10 +22,12 @@ function Newsletter() {
   );
 }
 
-// useTrackProps: params를 ref로 붙여 렌더마다 JSON 문자열을 만들지 않는다
 function ProductButton({ id, position }: { id: string; position: number }) {
-  const props = useTrackProps('product-click', { productId: id, position: String(position) });
-  return <button {...props}>Product {position}</button>;
+  return (
+    <button {...tracker.attrs('product-click', { productId: id, position })}>
+      Product {position}
+    </button>
+  );
 }
 
 function Products() {
@@ -53,8 +55,8 @@ function LogPanel() {
 export default function App() {
   return (
     <TrackingProvider tracker={tracker}>
-      <div data-track="page-scroll">
-        <section className="hero" {...attrs('hero-view', { variant: 'a' })}>
+      <div {...tracker.attrs('page-scroll')}>
+        <section className="hero" {...tracker.attrs('hero-view', { variant: 'a' })}>
           <h1>Scroll down and click around</h1>
         </section>
         <Products />

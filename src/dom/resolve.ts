@@ -1,3 +1,4 @@
+import { DEFAULT_PREFIX } from '../core/attrs';
 import type { Params } from '../core/types';
 import { boundParams } from './params';
 
@@ -11,7 +12,7 @@ export interface ResolvedElement {
   params: Params;
 }
 
-export const DEFAULT_PREFIX = 'data-track';
+export { DEFAULT_PREFIX } from '../core/attrs';
 
 /** 케밥 케이스를 camelCase로 바꾼다. */
 function toCamelCase(name: string): string {

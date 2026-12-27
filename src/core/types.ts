@@ -111,3 +111,11 @@ export type InferParams<D> = D extends { params?: infer P extends Params }
 export type EventKeys<M extends EventMap> = Extract<keyof M, string>;
 
 export type EventParams<M extends EventMap, K extends EventKeys<M>> = InferParams<M[K]>;
+
+type RequiredKeys<T> = {
+  [K in keyof T]-?: Record<never, never> extends Pick<T, K> ? never : K;
+}[keyof T];
+
+export type ParamsArgs<P extends Params, Tail extends unknown[]> = [RequiredKeys<P>] extends [never]
+  ? [params?: P, ...tail: Tail]
+  : [params: P, ...tail: Tail];

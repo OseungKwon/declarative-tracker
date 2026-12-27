@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { defineEvents } from '../core/define';
+import { defineEvent, defineEvents } from '../core/define';
 import { createTracker } from '../core/tracker';
 import { observe } from './observe';
 import type { Trigger, TriggerContext, TriggerInstance } from './trigger';
@@ -315,6 +315,70 @@ describe('mount', () => {
       document.querySelector('[data-analytics]'),
       undefined,
     );
+  });
+
+  it('Vanilla 마크업에서 이벤트가 발생하면 누락되거나 타입이 잘못된 params를 경고한다', () => {
+    const logger = { warn: vi.fn(), error: vi.fn() };
+    const send = vi.fn();
+    const validatedEvents = defineEvents({
+      'product-click': defineEvent({
+        trigger: 'click',
+        schema: {
+          '~standard': {
+            version: 1,
+            vendor: 'test',
+            validate(input) {
+              const { productId, position } = input as Record<string, unknown>;
+              if (typeof productId !== 'string') {
+                return { issues: [{ path: ['productId'], message: 'expected string' }] };
+              }
+              if (typeof position !== 'number') {
+                return { issues: [{ path: [{ key: 'position' }], message: 'expected number' }] };
+              }
+              return { value: { productId, position } };
+            },
+          },
+        },
+        targets: { log: (e) => e.params },
+      }),
+    });
+    document.body.innerHTML = `
+      <section data-track-ctx-product-id="p1">
+        <button id="valid" data-track="product-click" data-track-params='{"position":1}'></button>
+        <button id="wrong-type" data-track="product-click" data-track-position="1"></button>
+      </section>
+      <button id="missing" data-track="product-click" data-track-params='{"position":1}'></button>
+    `;
+    unmount = observe(
+      createTracker({
+        events: validatedEvents,
+        adapters: [{ name: 'log', send }],
+        debug: true,
+        logger,
+      }),
+    );
+
+    document.getElementById('valid')?.click();
+    expect(send).toHaveBeenCalledWith(
+      { productId: 'p1', position: 1 },
+      expect.objectContaining({ trigger: 'click' }),
+    );
+    expect(logger.warn).not.toHaveBeenCalled();
+
+    document.getElementById('missing')?.click();
+    document.getElementById('wrong-type')?.click();
+    expect(logger.warn).toHaveBeenCalledTimes(2);
+    expect(logger.warn).toHaveBeenNthCalledWith(
+      1,
+      'invalid params for "product-click": productId: expected string',
+      [{ path: ['productId'], message: 'expected string' }],
+    );
+    expect(logger.warn).toHaveBeenNthCalledWith(
+      2,
+      'invalid params for "product-click": position: expected number',
+      [{ path: [{ key: 'position' }], message: 'expected number' }],
+    );
+    expect(send).toHaveBeenCalledTimes(3);
   });
 
   it('unmount하면 트리거를 destroy하고 감시를 멈춘다', async () => {

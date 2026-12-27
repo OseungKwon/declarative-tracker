@@ -246,12 +246,9 @@ const tracker = createTracker({
 ### React 컴포넌트
 
 ```tsx
-const { useTrackProps } = createTrackingHooks<typeof events>();
-
 function ProductCard({ product }) {
-  const track = useTrackProps('product-click', { productId: product.id });
   return (
-    <a {...track} href={product.url}>
+    <a {...tracker.attrs('product-click', { productId: product.id })} href={product.url}>
       {product.name}
     </a>
   );
@@ -365,7 +362,7 @@ export const events = defineEvents({
 });
 ```
 
-여기서 `params`는 타입 선언에만 사용하며 런타임에서는 읽지 않습니다. 두 방식으로 만든 맵은 `fire`, `trackAttrs`, React 훅에서 동일하게 동작합니다.
+여기서 `params`는 타입 선언에만 사용하며 런타임에서는 읽지 않습니다. 두 방식으로 만든 맵은 `fire`, `tracker.attrs`, React 훅에서 동일하게 동작합니다.
 
 ### 런타임에 params 검증하기
 
@@ -374,16 +371,19 @@ export const events = defineEvents({
 ```ts
 import { z } from 'zod';
 
+const productClickParams = z.object({ productId: z.string(), position: z.number() });
+
 const events = defineEvents({
   'product-click': defineEvent({
     trigger: 'click',
-    schema: z.object({ productId: z.string(), price: z.coerce.number() }),
+    schema: productClickParams,
     targets: { ga4: (e) => ({ name: 'select_item', params: { item_id: e.params.productId } }) },
   }),
 });
 ```
 
-- `debug: true`이면 `fire()`를 호출할 때마다 병합된 params를 스키마로 검증하고, 문제가 있으면 해당 이슈 목록과 함께 경고를 남깁니다. 이벤트는 그대로 전송되며, 검증이 전송을 막거나 값을 변형하지는 않습니다.
+- `debug: true`이면 이벤트가 발생할 때마다 병합된 params를 스키마로 검사합니다. 문제가 있으면 이벤트 키, 문제가 있는 필드 경로, 스키마 메시지를 경고로 남깁니다. 이벤트에는 원래 params를 사용합니다.
+- HTML의 개별 속성 값은 문자열입니다. 숫자인 position을 전달하려면 `data-track-params='{"productId":"p1","position":1}'`처럼 JSON 속성을 사용합니다.
 - `debug`가 꺼져 있으면 스키마는 호출되지 않으므로 프로덕션에서는 비용이 없습니다.
 - 검증은 동기적으로 실행됩니다. `validate`가 Promise를 반환하는 스키마는 건너뛰고 이벤트마다 한 번만 경고를 남기므로, 동기 스키마를 사용합니다.
 - `defineEvent`는 params 타입을 스키마의 출력에서 가져오므로, `schema`가 `params: {} as ...`를 대신합니다. `defineEvents<Events>`를 쓸 때는 스키마의 출력이 인터페이스와 일치해야 합니다.
@@ -611,7 +611,7 @@ const dedupeImpressions: Middleware = (event, next) => {
 
 ```tsx
 import { createTracker } from 'declarative-tracker';
-import { createTrackingHooks, trackAttrs, TrackingProvider } from 'declarative-tracker/react';
+import { createTrackingHooks, TrackingProvider } from 'declarative-tracker/react';
 
 export const tracker = createTracker({ events, adapters });
 export const { useTracker, useFire, useTrackProps } = createTrackingHooks<typeof events>();
@@ -629,15 +629,13 @@ function App() {
 
 ### 요소 표시하기
 
-`trackAttrs`는 순수한 `data-*` 속성만 반환하므로 직접 작성한 `onClick`이나 `ref`와 충돌하지 않습니다. 이벤트 맵에 한 번 바인딩하면 모든 호출이 타입 검사를 받습니다.
-
-```ts
-export const attrs = createTrackAttrs<typeof events>();
-```
+`tracker.attrs()`는 `data-*` 속성을 반환하고, 트래커의 이벤트 맵을 기준으로 키와 params를 검사합니다. 필수 필드가 있는 이벤트는 params 객체를 전달해야 합니다.
 
 ```tsx
-<section {...attrs('hero-view', { variant: 'a' })}>
+<button {...tracker.attrs('product-click', { productId: 'p1', position: 1 })}>Product 1</button>
 ```
+
+감시에 쓰는 접두사를 바꿨다면 세 번째 인자로 같은 접두사를 전달합니다. 트래커 인스턴스 없이 타입이 지정된 헬퍼만 필요할 때는 `createTrackAttrs<typeof events>()`를 사용합니다.
 
 이벤트 맵에 바인딩하지 않은 `trackAttrs(key, params?, prefix?)`도 사용할 수 있습니다. 타입 검사가 필요하면 `trackAttrs<typeof events, 'hero-view'>(...)`처럼 두 제네릭을 직접 지정합니다. 두 API는 `declarative-tracker/dom`에서도 제공하므로 React 외의 환경에서도 사용할 수 있습니다.
 

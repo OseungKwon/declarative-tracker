@@ -1,5 +1,6 @@
 import type { Adapter } from './adapter';
 import { createAdapterRegistry } from './adapter-registry';
+import { type TrackAttrsFor, trackAttrs } from './attrs';
 import { type ErrorHandler, guard } from './errors';
 import { createLogger, type Logger, type LoggerOption } from './logger';
 import type {
@@ -7,6 +8,7 @@ import type {
   EventMap,
   EventParams,
   Params,
+  ParamsArgs,
   TargetMap,
   TrackingContext,
   TrackingEvent,
@@ -32,17 +34,12 @@ export interface FireMeta {
   element?: Element;
 }
 
-type RequiredKeys<T> = {
-  [K in keyof T]-?: Record<never, never> extends Pick<T, K> ? never : K;
-}[keyof T];
-
-export type FireArgs<P extends Params> = [RequiredKeys<P>] extends [never]
-  ? [params?: P, meta?: FireMeta]
-  : [params: P, meta?: FireMeta];
+export type FireArgs<P extends Params> = ParamsArgs<P, [meta?: FireMeta]>;
 
 export interface Tracker<M extends EventMap = EventMap> {
   readonly events: M;
   readonly logger: Logger;
+  attrs: TrackAttrsFor<M, [prefix?: string]>;
   fire: <K extends EventKeys<M>>(key: K, ...args: FireArgs<EventParams<M, K>>) => void;
   getContext(): TrackingContext;
   setContext(patch: TrackingContext): void;
@@ -123,7 +120,17 @@ export function createTracker<M extends EventMap>(options: TrackerOptions<M>): T
       }
       return;
     }
-    if (result.issues) log.warn(`invalid params for "${key}"`, result.issues);
+    if (result.issues) {
+      const issues = result.issues
+        .map(({ path, message }) => {
+          const field = path
+            ?.map((segment) => String(typeof segment === 'object' ? segment.key : segment))
+            .join('.');
+          return field ? `${field}: ${message}` : message;
+        })
+        .join('; ');
+      log.warn(`invalid params for "${key}": ${issues}`, result.issues);
+    }
   }
 
   /** 이벤트를 만들어 파이프라인에 태운다. 미들웨어가 던지면 이벤트를 버리고 onError로 보낸다. */
@@ -159,6 +166,7 @@ export function createTracker<M extends EventMap>(options: TrackerOptions<M>): T
   return {
     events,
     logger: log,
+    attrs: trackAttrs<M, EventKeys<M>>,
     fire,
     getContext: () => ({ ...context }),
     setContext(patch) {

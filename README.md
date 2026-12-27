@@ -246,12 +246,9 @@ Or keep the events flowing and mute one vendor: `tracker.setAdapterEnabled('apps
 ### A React component
 
 ```tsx
-const { useTrackProps } = createTrackingHooks<typeof events>();
-
 function ProductCard({ product }) {
-  const track = useTrackProps('product-click', { productId: product.id });
   return (
-    <a {...track} href={product.url}>
+    <a {...tracker.attrs('product-click', { productId: product.id })} href={product.url}>
       {product.name}
     </a>
   );
@@ -365,7 +362,7 @@ export const events = defineEvents({
 });
 ```
 
-`params` here is a type-only declaration and is never read at runtime. Both styles produce the same map, and everything downstream (`fire`, `trackAttrs`, hooks) works the same.
+`params` here is a type-only declaration and is never read at runtime. Both styles produce the same map, and everything downstream (`fire`, `tracker.attrs`, hooks) works the same.
 
 ### Validating params at runtime
 
@@ -374,16 +371,19 @@ Types catch mistakes in code, not in markup. A `data-track-price="abc"` or a mis
 ```ts
 import { z } from 'zod';
 
+const productClickParams = z.object({ productId: z.string(), position: z.number() });
+
 const events = defineEvents({
   'product-click': defineEvent({
     trigger: 'click',
-    schema: z.object({ productId: z.string(), price: z.coerce.number() }),
+    schema: productClickParams,
     targets: { ga4: (e) => ({ name: 'select_item', params: { item_id: e.params.productId } }) },
   }),
 });
 ```
 
-- With `debug: true`, every `fire()` runs the schema on the merged params and logs a warning with the issues. The event is still sent as-is; validation never blocks or transforms.
+- With `debug: true`, every event runs the schema on the merged params. A warning includes the event key, the failing field paths, and the schema messages. The event still uses its original params.
+- Individual HTML attributes are strings. Use `data-track-params='{"productId":"p1","position":1}'` for a numeric position in HTML.
 - With `debug` off, the schema is never called, so there is no cost in production.
 - Validation is synchronous. A schema whose `validate` returns a Promise is skipped with a one-time warning per event, so use a synchronous schema.
 - `defineEvent` takes the params type from the schema's output, so `schema` replaces `params: {} as ...`. With `defineEvents<Events>`, the schema's output must match the interface.
@@ -611,7 +611,7 @@ const dedupeImpressions: Middleware = (event, next) => {
 
 ```tsx
 import { createTracker } from 'declarative-tracker';
-import { createTrackingHooks, trackAttrs, TrackingProvider } from 'declarative-tracker/react';
+import { createTrackingHooks, TrackingProvider } from 'declarative-tracker/react';
 
 export const tracker = createTracker({ events, adapters });
 export const { useTracker, useFire, useTrackProps } = createTrackingHooks<typeof events>();
@@ -629,15 +629,13 @@ function App() {
 
 ### Marking elements
 
-`trackAttrs` returns plain `data-*` attributes, nothing else, so it never collides with your own `onClick` or `ref`. Bind it to your event map once and every call is type-checked:
-
-```ts
-export const attrs = createTrackAttrs<typeof events>();
-```
+`tracker.attrs()` returns plain `data-*` attributes and checks the event key and params against the tracker's event map. Events with required params must receive the params object.
 
 ```tsx
-<section {...attrs('hero-view', { variant: 'a' })}>
+<button {...tracker.attrs('product-click', { productId: 'p1', position: 1 })}>Product 1</button>
 ```
+
+Pass a custom prefix as the third argument to match your observation settings. Use `createTrackAttrs<typeof events>()` when you need a typed helper without a tracker instance.
 
 The unbound `trackAttrs(key, params?, prefix?)` works without a map, or with both generics spelled out: `trackAttrs<typeof events, 'hero-view'>(...)`. Both live in `declarative-tracker/dom` too, so the same helper works outside React.
 
