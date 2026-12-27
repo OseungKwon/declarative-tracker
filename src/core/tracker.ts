@@ -2,6 +2,7 @@ import type { Adapter } from './adapter';
 import { createAdapterRegistry } from './adapter-registry';
 import { type TrackAttrsFor, trackAttrs } from './attrs';
 import { type ErrorHandler, guard } from './errors';
+import { createEventValidator, type ValidationIssue } from './event-validator';
 import { createLogger, type Logger, type LoggerOption } from './logger';
 import type {
   EventKeys,
@@ -16,15 +17,9 @@ import type {
 } from './types';
 
 export type { ErrorHandler, ErrorInfo, ErrorPhase } from './errors';
+export type { ValidationIssue } from './event-validator';
 
 export type Middleware = (event: TrackingEvent, next: (event: TrackingEvent) => void) => void;
-
-export interface ValidationIssue {
-  readonly eventKey: string;
-  readonly path: readonly PropertyKey[];
-  readonly message: string;
-  readonly element?: Element;
-}
 
 export interface TrackerOptions<M extends EventMap> {
   events: M;
@@ -114,45 +109,13 @@ export function createTracker<M extends EventMap>(options: TrackerOptions<M>): T
     dispatch,
   );
 
-  const asyncSchemaWarned = new Set<string>();
-
-  /** schema 검증 결과를 보고한다. 이벤트에는 원래 params를 사용한다. */
-  function validateParams(event: TrackingEvent): void {
-    const { key, params, element } = event;
-    const schema = events[key]?.schema;
-    if (!schema) return;
-    const result = schema['~standard'].validate(params);
-    if (result instanceof Promise) {
-      if (!asyncSchemaWarned.has(key)) {
-        asyncSchemaWarned.add(key);
-        log.warn(`schema for "${key}" validates asynchronously; skipped`);
-      }
-      void result.catch((error: unknown) => {
-        onError(error, { phase: 'validation', event });
-      });
-      return;
-    }
-
-    if (!result.issues) return;
-    const issues = result.issues.map(({ path, message }) => ({
-      eventKey: key,
-      path: path?.map((segment) => (typeof segment === 'object' ? segment.key : segment)) ?? [],
-      message,
-      ...(element ? { element } : {}),
-    }));
-    if (debug) {
-      const summary = issues.map(({ path, message }) => {
-        const field = path.map(String).join('.');
-        return field ? `${field}: ${message}` : message;
-      });
-      log.warn(`invalid params for "${key}": ${summary.join('; ')}`, result.issues);
-    }
-    if (onValidationIssue) {
-      for (const issue of issues) {
-        guard(onValidationIssue.bind(undefined, issue), { phase: 'validation', event }, onError);
-      }
-    }
-  }
+  const validateEvent = createEventValidator({
+    events,
+    debug,
+    logger: log,
+    onError,
+    onValidationIssue,
+  });
 
   /** 이벤트를 만들어 파이프라인에 태운다. 미들웨어가 던지면 이벤트를 버리고 onError로 보낸다. */
   function fire(key: string, params?: Params, meta?: FireMeta): void {
@@ -173,16 +136,7 @@ export function createTracker<M extends EventMap>(options: TrackerOptions<M>): T
     };
     if (meta?.element) event.element = meta.element;
 
-    if (debug || onValidationIssue) {
-      guard(
-        () => {
-          validateParams(event);
-        },
-        { phase: 'validation', event },
-        onError,
-      );
-    }
-
+    validateEvent?.(event);
     guard(
       () => {
         pipeline(event);
