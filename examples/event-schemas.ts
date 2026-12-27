@@ -33,3 +33,35 @@ export const productClickParams = {
     },
   },
 } satisfies StandardSchemaV1<unknown, { productId: string; position: number; list?: string }>;
+
+export const heroParams = {
+  '~standard': {
+    version: 1,
+    vendor: 'declarative-tracker-examples',
+    validate(input) {
+      if (
+        typeof input === 'object' &&
+        input !== null &&
+        'variant' in input &&
+        typeof input.variant === 'string' &&
+        input.variant.trim() !== ''
+      ) {
+        return { value: { variant: input.variant } };
+      }
+      return { issues: [{ path: ['variant'], message: 'must be a non-empty string' }] };
+    },
+  },
+} satisfies StandardSchemaV1<unknown, { variant: string }>;
+
+export const newsletterParams = {
+  '~standard': {
+    version: 1,
+    vendor: 'declarative-tracker-examples',
+    validate(input) {
+      const plan =
+        typeof input === 'object' && input !== null && 'plan' in input ? input.plan : null;
+      if (plan === 'free' || plan === 'pro') return { value: { plan } };
+      return { issues: [{ path: ['plan'], message: 'must be free or pro' }] };
+    },
+  },
+} satisfies StandardSchemaV1<unknown, { plan: 'free' | 'pro' }>;

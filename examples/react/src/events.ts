@@ -1,10 +1,10 @@
 import { defineEvent, defineEvents } from 'declarative-tracker';
 
-import { productClickParams } from '../../product-click-schema';
+import { heroParams, newsletterParams, productClickParams } from '../../event-schemas';
 
 export const events = defineEvents({
   'hero-view': defineEvent({
-    params: {} as { variant: string },
+    schema: heroParams,
     trigger: 'impression',
     options: { threshold: 0.5, minVisibleMs: 1000 },
     targets: {
@@ -41,7 +41,7 @@ export const events = defineEvents({
   }),
 
   'newsletter-submit': defineEvent({
-    params: {} as { plan: 'free' | 'pro' },
+    schema: newsletterParams,
     trigger: 'submit',
     targets: {
       ga4: (e) => ({ name: 'sign_up', params: { method: e.params.plan } }),

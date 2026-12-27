@@ -1,8 +1,9 @@
 import { TrackingProvider } from 'declarative-tracker/react';
 import { useState, useSyncExternalStore } from 'react';
 
+import '../../validation-status.css';
 import { logStore } from './adapters';
-import { tracker, useTrackProps } from './tracking';
+import { tracker, useTrackProps, validationStatus } from './tracking';
 
 const PRODUCTS = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'];
 
@@ -53,8 +54,15 @@ function LogPanel() {
 }
 
 export default function App() {
+  const validationText = useSyncExternalStore(
+    validationStatus.subscribe,
+    validationStatus.getSnapshot,
+  );
   return (
     <TrackingProvider tracker={tracker}>
+      <aside className="validation-status" role="status">
+        {validationText}
+      </aside>
       <div {...tracker.attrs('page-scroll')}>
         <section className="hero" {...tracker.attrs('hero-view', { variant: 'a' })}>
           <h1>Scroll down and click around</h1>

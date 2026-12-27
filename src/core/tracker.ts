@@ -19,12 +19,20 @@ export type { ErrorHandler, ErrorInfo, ErrorPhase } from './errors';
 
 export type Middleware = (event: TrackingEvent, next: (event: TrackingEvent) => void) => void;
 
+export interface ValidationIssue {
+  readonly eventKey: string;
+  readonly path: readonly PropertyKey[];
+  readonly message: string;
+  readonly element?: Element;
+}
+
 export interface TrackerOptions<M extends EventMap> {
   events: M;
   adapters?: Adapter[];
   context?: TrackingContext;
   middleware?: Middleware[];
   onError?: ErrorHandler;
+  onValidationIssue?: (issue: ValidationIssue) => void;
   debug?: boolean;
   logger?: LoggerOption;
 }
@@ -52,7 +60,7 @@ export interface Tracker<M extends EventMap = EventMap> {
 
 /** 이벤트 맵과 어댑터로 트래커를 만든다. */
 export function createTracker<M extends EventMap>(options: TrackerOptions<M>): Tracker<M> {
-  const { events, adapters = [], middleware = [], debug = false } = options;
+  const { events, adapters = [], middleware = [], debug = false, onValidationIssue } = options;
   const log = createLogger(debug, options.logger);
   const onError: ErrorHandler =
     options.onError ??
@@ -108,8 +116,9 @@ export function createTracker<M extends EventMap>(options: TrackerOptions<M>): T
 
   const asyncSchemaWarned = new Set<string>();
 
-  /** debug일 때 이벤트 정의의 schema로 params를 검사해 경고만 남긴다. 이벤트는 그대로 보낸다. */
-  function validateParams(key: string, params: Params): void {
+  /** schema 검증 결과를 보고한다. 이벤트에는 원래 params를 사용한다. */
+  function validateParams(event: TrackingEvent): void {
+    const { key, params, element } = event;
     const schema = events[key]?.schema;
     if (!schema) return;
     const result = schema['~standard'].validate(params);
@@ -118,18 +127,30 @@ export function createTracker<M extends EventMap>(options: TrackerOptions<M>): T
         asyncSchemaWarned.add(key);
         log.warn(`schema for "${key}" validates asynchronously; skipped`);
       }
+      void result.catch((error: unknown) => {
+        onError(error, { phase: 'validation', event });
+      });
       return;
     }
-    if (result.issues) {
-      const issues = result.issues
-        .map(({ path, message }) => {
-          const field = path
-            ?.map((segment) => String(typeof segment === 'object' ? segment.key : segment))
-            .join('.');
-          return field ? `${field}: ${message}` : message;
-        })
-        .join('; ');
-      log.warn(`invalid params for "${key}": ${issues}`, result.issues);
+
+    if (!result.issues) return;
+    const issues = result.issues.map(({ path, message }) => ({
+      eventKey: key,
+      path: path?.map((segment) => (typeof segment === 'object' ? segment.key : segment)) ?? [],
+      message,
+      ...(element ? { element } : {}),
+    }));
+    if (debug) {
+      const summary = issues.map(({ path, message }) => {
+        const field = path.map(String).join('.');
+        return field ? `${field}: ${message}` : message;
+      });
+      log.warn(`invalid params for "${key}": ${summary.join('; ')}`, result.issues);
+    }
+    if (onValidationIssue) {
+      for (const issue of issues) {
+        guard(onValidationIssue.bind(undefined, issue), { phase: 'validation', event }, onError);
+      }
     }
   }
 
@@ -143,8 +164,6 @@ export function createTracker<M extends EventMap>(options: TrackerOptions<M>): T
       log.warn(`fire("${key}") ignored: no such event`);
       return;
     }
-    if (debug) validateParams(key, params ?? {});
-
     const event: TrackingEvent = {
       key,
       trigger: meta?.trigger ?? 'manual',
@@ -153,6 +172,16 @@ export function createTracker<M extends EventMap>(options: TrackerOptions<M>): T
       timestamp: Date.now(),
     };
     if (meta?.element) event.element = meta.element;
+
+    if (debug || onValidationIssue) {
+      guard(
+        () => {
+          validateParams(event);
+        },
+        { phase: 'validation', event },
+        onError,
+      );
+    }
 
     guard(
       () => {

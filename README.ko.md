@@ -384,10 +384,28 @@ const events = defineEvents({
 
 - `debug: true`이면 이벤트가 발생할 때마다 병합된 params를 스키마로 검사합니다. 문제가 있으면 이벤트 키, 문제가 있는 필드 경로, 스키마 메시지를 경고로 남깁니다. 이벤트에는 원래 params를 사용합니다.
 - HTML의 개별 속성 값은 문자열입니다. 숫자인 position을 전달하려면 `data-track-params='{"productId":"p1","position":1}'`처럼 JSON 속성을 사용합니다.
-- `debug`가 꺼져 있으면 스키마는 호출되지 않으므로 프로덕션에서는 비용이 없습니다.
+- `onValidationIssue(issue)`로 콘솔과 별개로 각 이슈를 받을 수 있습니다. 이슈에는 `eventKey`, `path`, `message`와 DOM 이벤트의 경우 `element`가 들어 있습니다. 객체 전체에 대한 이슈라면 경로는 빈 배열입니다.
+- 검증은 `debug`를 켜거나 `onValidationIssue`를 지정했을 때 실행됩니다. 콘솔 로깅을 꺼도 콜백은 호출됩니다.
 - 검증은 동기적으로 실행됩니다. `validate`가 Promise를 반환하는 스키마는 건너뛰고 이벤트마다 한 번만 경고를 남기므로, 동기 스키마를 사용합니다.
 - `defineEvent`는 params 타입을 스키마의 출력에서 가져오므로, `schema`가 `params: {} as ...`를 대신합니다. `defineEvents<Events>`를 쓸 때는 스키마의 출력이 인터페이스와 일치해야 합니다.
 - 이 라이브러리는 어떤 스키마 라이브러리에도 의존하지 않습니다. 스펙이 정의한 `~standard` 속성만 읽습니다.
+
+테스트에서 콜백으로 이슈를 모아 사용자 흐름이 끝난 뒤 검사할 수 있습니다. 앱에서는 같은 콜백으로 개발용 상태를 화면에 표시할 수 있습니다.
+
+```ts
+import type { ValidationIssue } from 'declarative-tracker';
+
+const issues: ValidationIssue[] = [];
+const tracker = createTracker({
+  events,
+  onValidationIssue: (issue) => issues.push(issue),
+});
+
+// DOM 감시를 시작하고 테스트할 사용자 흐름을 실행한 뒤 검사합니다.
+expect(issues).toEqual([]);
+```
+
+검증 콜백에서 발생한 예외는 `validation` 단계로 `onError`에 전달됩니다.
 
 ### 이벤트 객체
 
@@ -545,7 +563,7 @@ export const ga4: Adapter<Ga4Payload> = {
 ```
 
 - 어댑터 이름은 고유해야 합니다. 등록되지 않은 어댑터를 가리키는 타깃은 건너뛰며, debug 모드에서는 경고를 남깁니다.
-- 어댑터에서 예외가 발생하거나 Promise가 reject되어도 다른 어댑터나 `fire()` 호출자에게 오류를 전달하지 않습니다. `onError`는 오류가 발생한 단계(`setup`, `middleware`, `resolve`, `send`, `flush`, `teardown`)와 이벤트 정보를 함께 받습니다.
+- 어댑터에서 예외가 발생하거나 Promise가 reject되어도 다른 어댑터나 `fire()` 호출자에게 오류를 전달하지 않습니다. `onError`는 오류가 발생한 단계(`setup`, `validation`, `middleware`, `resolve`, `send`, `flush`, `teardown`)와 이벤트 정보를 함께 받습니다.
 - `tracker.setAdapterEnabled('ga4', false)`는 이벤트 맵을 변경하지 않고 특정 어댑터의 전송을 중단합니다. 사용자 동의 상태에 따라 벤더별 전송 여부를 바꿀 때 사용할 수 있습니다.
 - `await tracker.flush()`는 모든 어댑터의 `flush`를 호출합니다. `tracker.destroy()`는 `teardown`을 호출하고 이후의 `fire()`를 무시합니다.
 

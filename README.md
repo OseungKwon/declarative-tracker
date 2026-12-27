@@ -384,10 +384,28 @@ const events = defineEvents({
 
 - With `debug: true`, every event runs the schema on the merged params. A warning includes the event key, the failing field paths, and the schema messages. The event still uses its original params.
 - Individual HTML attributes are strings. Use `data-track-params='{"productId":"p1","position":1}'` for a numeric position in HTML.
-- With `debug` off, the schema is never called, so there is no cost in production.
+- Pass `onValidationIssue(issue)` to receive each issue independently of the console. The issue contains `eventKey`, `path`, `message`, and `element` when the event has a DOM source. A root-level issue has an empty path.
+- Validation runs when `debug` is enabled or `onValidationIssue` is set. Callbacks run even when console logging is disabled.
 - Validation is synchronous. A schema whose `validate` returns a Promise is skipped with a one-time warning per event, so use a synchronous schema.
 - `defineEvent` takes the params type from the schema's output, so `schema` replaces `params: {} as ...`. With `defineEvents<Events>`, the schema's output must match the interface.
 - The library has no dependency on any schema library. It only reads the `~standard` property the spec defines.
+
+Collect issues in a test and check them after exercising a flow. Use the same callback to display a development status in the app.
+
+```ts
+import type { ValidationIssue } from 'declarative-tracker';
+
+const issues: ValidationIssue[] = [];
+const tracker = createTracker({
+  events,
+  onValidationIssue: (issue) => issues.push(issue),
+});
+
+// Start observation and exercise the user flow before asserting.
+expect(issues).toEqual([]);
+```
+
+Errors thrown by the validation callback go to `onError` with the `validation` phase.
 
 ### The event object
 
@@ -545,7 +563,7 @@ export const ga4: Adapter<Ga4Payload> = {
 ```
 
 - Adapter names must be unique. A target that names an adapter that is not registered is skipped (with a warning in debug mode).
-- Errors thrown or rejected by one adapter never reach the others or the caller. They go to `onError` with the phase (`setup`, `middleware`, `resolve`, `send`, `flush`, `teardown`) and the event.
+- Errors thrown or rejected by one adapter never reach the others or the caller. They go to `onError` with the phase (`setup`, `validation`, `middleware`, `resolve`, `send`, `flush`, `teardown`) and the event.
 - `tracker.setAdapterEnabled('ga4', false)` pauses one adapter without touching the event map. Use it for consent gating.
 - `await tracker.flush()` calls every adapter's `flush`. `tracker.destroy()` calls `teardown` and ignores later `fire()`s.
 

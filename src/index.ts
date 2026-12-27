@@ -12,6 +12,7 @@ export type {
   Middleware,
   Tracker,
   TrackerOptions,
+  ValidationIssue,
 } from './core/tracker';
 export type {
   EventDefinition,

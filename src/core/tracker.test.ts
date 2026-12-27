@@ -487,6 +487,67 @@ describe('schema', () => {
     expect(validate).not.toHaveBeenCalled();
   });
 
+  it('콘솔과 별개로 이슈마다 이벤트 키, 정규화한 경로, DOM 요소를 전달한다', () => {
+    const onValidationIssue = vi.fn();
+    const element = document.createElement('button');
+    const ga4 = mockAdapter('ga4');
+    const events = defineEvents({
+      signup: {
+        ...schemaEvents.signup,
+        schema: {
+          '~standard': {
+            version: 1,
+            vendor: 'test',
+            validate: () => ({
+              issues: [
+                { message: 'plan is required', path: ['plan'] },
+                { message: 'expected number', path: [{ key: 'items' }, 0, 'price'] },
+              ],
+            }),
+          },
+        },
+      },
+    });
+    const tracker = createTracker({ events, adapters: [ga4], logger: false, onValidationIssue });
+    tracker.fire('signup', {}, { trigger: 'click', element });
+
+    expect(onValidationIssue.mock.calls).toEqual([
+      [{ eventKey: 'signup', path: ['plan'], message: 'plan is required', element }],
+      [{ eventKey: 'signup', path: ['items', 0, 'price'], message: 'expected number', element }],
+    ]);
+    expect(ga4.send).toHaveBeenCalledOnce();
+  });
+
+  it('검증 콜백이 던져도 기존 파이프라인으로 이벤트를 보낸다', () => {
+    const error = new Error('report failed');
+    const onError = vi.fn();
+    const onValidationIssue = vi.fn(() => {
+      throw error;
+    });
+    const ga4 = mockAdapter('ga4');
+    const tracker = createTracker({
+      events: schemaEvents,
+      adapters: [ga4],
+      onError,
+      onValidationIssue,
+    });
+
+    tracker.fire('signup', {} as { plan: string });
+
+    expect(onValidationIssue).toHaveBeenCalledExactlyOnceWith({
+      eventKey: 'signup',
+      path: ['plan'],
+      message: 'plan is required',
+    });
+    expect(onError).toHaveBeenCalledOnce();
+    expect(onError.mock.calls[0]?.[0]).toBe(error);
+    expect(onError.mock.calls[0]?.[1]).toMatchObject({
+      phase: 'validation',
+      event: { key: 'signup' },
+    });
+    expect(ga4.send).toHaveBeenCalledOnce();
+  });
+
   it('비동기 schema는 건너뛰고 한 번만 경고한다', () => {
     const logger = { warn: vi.fn(), error: vi.fn() };
     const tracker = createTracker({
