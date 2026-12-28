@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// package.json 버전이 npm에 없으면 publish하고 v{version} 태그와 GitHub Release를 만든다. 이미 있으면 아무것도 하지 않는다.
+// 릴리스 태그의 버전을 npm에 배포하고 GitHub Release를 만든다.
 // changeset publish 대신 쓰는 이유: pnpm 워크스페이스에서는 changesets가 pnpm publish를 호출하는데,
 // pnpm publish는 npm trusted publishing(OIDC)을 지원하지 않는다. npm CLI로 직접 올린다.
 // RELEASE_DRY_RUN=1 이면 npm publish --dry-run 만 하고 태그·릴리스는 만들지 않는다.
@@ -37,20 +37,20 @@ function changelogSection() {
   return match?.[1]?.trim() ?? '';
 }
 
-if (output('npm', ['view', `${name}@${version}`, 'version']) === version) {
-  console.log(`${name}@${version} is already on npm; nothing to publish`);
-  process.exit(0);
+if (!dryRun && output('git', ['tag', '--list', tag, '--points-at', 'HEAD']) !== tag) {
+  console.error(`HEAD must have the ${tag} release tag`);
+  process.exit(1);
 }
 
-console.log(`publishing ${name}@${version}${dryRun ? ' (dry run)' : ''}`);
-run('npm', ['publish', '--provenance', '--access', 'public', ...(dryRun ? ['--dry-run'] : [])]);
+if (output('npm', ['view', `${name}@${version}`, 'version']) === version) {
+  console.log(`${name}@${version} is already on npm`);
+} else {
+  console.log(`publishing ${name}@${version}${dryRun ? ' (dry run)' : ''}`);
+  run('npm', ['publish', '--provenance', '--access', 'public', ...(dryRun ? ['--dry-run'] : [])]);
+}
 if (dryRun) process.exit(0);
 
-if (output('git', ['tag', '--list', tag]) !== tag) {
-  run('git', ['tag', tag]);
-  run('git', ['push', 'origin', tag]);
-}
 if (output('gh', ['release', 'view', tag, '--json', 'tagName', '--jq', '.tagName']) !== tag) {
   const notes = changelogSection() || `${name}@${version}`;
-  run('gh', ['release', 'create', tag, '--title', tag, '--notes', notes]);
+  run('gh', ['release', 'create', tag, '--verify-tag', '--title', tag, '--notes', notes]);
 }
